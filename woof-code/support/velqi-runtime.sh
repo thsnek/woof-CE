@@ -34,7 +34,10 @@ for path in etc/X11/xkb usr/lib/terminfo; do
 done
 cp -an bdrv/. "$root/"
 chroot "$root" ldconfig
-chroot "$root" glib-compile-schemas /usr/share/glib-2.0/schemas
+# Debian ships the executable in the multiarch runtime directory.
+schema_compiler=("$root"/usr/lib/*-linux-gnu/glib-2.0/glib-compile-schemas)
+test -x "${schema_compiler[0]}"
+chroot "$root" "${schema_compiler[0]#"$root"}" /usr/share/glib-2.0/schemas
 chroot "$root" locale -a | grep -ix 'en_US.utf8'
 chroot "$root" apt-get check
 chroot "$root" /usr/bin/velqi-pkg list-json | jq -e '[.[] | select(.category=="Games" and .installed_version!="")] | length >= 4'
