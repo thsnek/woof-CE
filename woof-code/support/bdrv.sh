@@ -130,7 +130,7 @@ APT::Install-Suggests "false";
 APT::Autoremove::SuggestsImportant "false";
 EOF
 chroot bdrv apt-get update
-chroot bdrv apt modernize-sources -y	#not supported in apt < 2.9.26
+[ "$DISTRO_COMPAT_VERSION" = bookworm ] || chroot bdrv apt modernize-sources -y	#not supported in apt < 2.9.26
 chroot bdrv apt-get upgrade -y
 
 # blacklist packages that may conflict with packages in the main SFS
@@ -147,6 +147,7 @@ chroot bdrv apt-mark hold busybox-static
 PKGS=`cat ../status/findpkgs_FINAL_PKGS-${DISTRO_BINARY_COMPAT}-${DISTRO_COMPAT_VERSION} | cut -f 1,2,5 -d \| |
 while IFS=\| read GENERICNAME TYPE NAME; do
 	[ "$TYPE" = "compat" ] || continue
+	[ "$DISTRO_FILE_PREFIX:$NAME" != velqi:systemd ] || continue
 
 	case "$NAME" in
 	*-dev|*-dev-bin|*-devtools|*-headers) continue ;;
@@ -155,6 +156,9 @@ while IFS=\| read GENERICNAME TYPE NAME; do
 	[ -d ../packages-${DISTRO_FILE_PREFIX}/${GENERICNAME//:}_DEV -a ! -e ../packages-${DISTRO_FILE_PREFIX}/${GENERICNAME//:} ] || echo "$NAME"
 done`
 chroot bdrv apt-get install -y $PKGS
+if [ "$DISTRO_FILE_PREFIX" = velqi ]; then
+    exec bash ../support/velqi-runtime.sh
+fi
 
 # add missing package recommendations, Synaptic and gdebi
 chroot bdrv apt-get install -y command-not-found synaptic gdebi

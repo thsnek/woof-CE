@@ -1,9 +1,9 @@
-name: Velqi OS 0.2.0 Build (x86_64 & x86 Hybrid BIOS+UEFI ISO & QCOW2)
+name: Velqi OS 0.2.1 Build (x86_64 & x86 Hybrid BIOS+UEFI ISO & QCOW2)
 
 on:
   workflow_dispatch:
   push:
-    branches: [velqi, velqi-0.2.0]
+    branches: [velqi, velqi-0.2.1]
     tags: ['v*']
     paths:
       - 'velqi/**'
@@ -42,9 +42,9 @@ jobs:
           path: |
             local-repositories
             petbuild-cache-${{ matrix.arch }}
-          key: velqi-0.2.0-${{ matrix.arch }}-${{ hashFiles('woof-distro/*/debian/velqi/DISTRO_PKGS_SPECS-debian-bookworm', 'scripts/fetch-velqi-kernel.sh') }}
+          key: velqi-0.2.1-${{ matrix.arch }}-${{ hashFiles('woof-distro/*/debian/velqi/DISTRO_PKGS_SPECS-debian-bookworm', 'scripts/fetch-velqi-kernel.sh') }}
           restore-keys: |
-            velqi-0.2.0-${{ matrix.arch }}-
+            velqi-0.2.1-${{ matrix.arch }}-
 
       - name: Build Velqi OS (${{ matrix.arch }}) Hybrid BIOS+UEFI ISO & Persistent QCOW2
         timeout-minutes: 120

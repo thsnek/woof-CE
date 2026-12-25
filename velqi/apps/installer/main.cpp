@@ -33,7 +33,7 @@ class InstallerWindow : public Velqi::Window {
     Q_OBJECT
 public:
     InstallerWindow()
-        : Velqi::Window(QStringLiteral("Install Velqi OS 0.2.0"), QStringLiteral("installer"), QSize(820, 590)) {
+        : Velqi::Window(QStringLiteral("Install Velqi OS 0.2.1"), QStringLiteral("installer"), QSize(820, 590)) {
         auto *root = new QVBoxLayout(contentWidget());
         root->setContentsMargins(24, 16, 24, 18);
         root->setSpacing(12);
@@ -84,7 +84,7 @@ private:
         auto *ic = new QLabel(w);
         ic->setPixmap(Velqi::Icon::appPixmap(QStringLiteral("velqi"), 44));
         auto *col = new QVBoxLayout();
-        auto *t = new QLabel(QStringLiteral("Install Velqi OS 0.2.0 to Disk"), w);
+        auto *t = new QLabel(QStringLiteral("Install Velqi OS 0.2.1 to Disk"), w);
         t->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::HeadlineLarge));
         auto *s = new QLabel(QStringLiteral("Creates an immutable A/B system partition with persistent personal storage and hybrid BIOS + UEFI GRUB2 boot."), w);
         s->setWordWrap(true);
@@ -138,7 +138,7 @@ private:
         el->setContentsMargins(14, 12, 14, 12);
         el->setSpacing(8);
         auto *r1 = new QHBoxLayout();
-        r1->addWidget(new QLabel(QStringLiteral("System partition (VELQI_SYS, >= 1.5 GiB):"), m_existingBox));
+        r1->addWidget(new QLabel(QStringLiteral("System partition (VELQI_SYS, >= 2.5 GiB):"), m_existingBox));
         m_sysPartCombo = new QComboBox(m_existingBox);
         r1->addWidget(m_sysPartCombo, 1);
         auto *r2 = new QHBoxLayout();
@@ -297,7 +297,7 @@ private:
         p.start(QStringLiteral("velqi-install-backend"), {QStringLiteral("--probe")});
         p.waitForFinished(5000);
         const QJsonObject obj = QJsonDocument::fromJson(p.readAllStandardOutput()).object();
-        m_firmware = obj.value(QStringLiteral("firmware")).toString(QStringLiteral("bios"));
+        m_firmware = obj.value(QStringLiteral("firmware")).toString(QStringLiteral("Unavailable"));
         m_ramMb = obj.value(QStringLiteral("ram_mb")).toInt();
         m_sourceDir = obj.value(QStringLiteral("source_dir")).toString();
         m_arch = obj.value(QStringLiteral("arch")).toString();
@@ -334,7 +334,7 @@ private:
             if (type != QLatin1String("disk") || name.startsWith(QLatin1String("loop")) || name.startsWith(QLatin1String("zram")))
                 continue;
             const quint64 sz = static_cast<quint64>(d.value(QStringLiteral("size")).toDouble());
-            if (sz < 512ULL * 1024ULL * 1024ULL) continue;
+            if (sz < 3ULL * 1024ULL * 1024ULL * 1024ULL) continue;
             ++diskCount;
             const QString devPath = QStringLiteral("/dev/") + name;
             const QString label = QStringLiteral("%1  (%2%3)").arg(devPath, formatSize(sz),
@@ -358,7 +358,7 @@ private:
 
         addChk(QStringLiteral("System Memory"), QStringLiteral("%1 MiB (minimum 256 MiB)").arg(m_ramMb), m_ramMb >= 240);
         addChk(QStringLiteral("Architecture & Firmware"), QStringLiteral("%1 · %2").arg(m_arch, m_firmware.toUpper()), true);
-        addChk(QStringLiteral("Detected Target Disks"), QStringLiteral("%1 writable disk(s)").arg(diskCount), diskCount > 0);
+        addChk(QStringLiteral("Detected Target Disks"), QStringLiteral("%1 disk(s) of at least 3 GiB").arg(diskCount), diskCount > 0);
         addChk(QStringLiteral("Installation Source"), m_sourceDir.isEmpty() ? QStringLiteral("Live media not mounted") : m_sourceDir, !m_sourceDir.isEmpty());
     }
 
@@ -369,7 +369,7 @@ private:
         if (m_modeGuided->isChecked()) {
             s += QStringLiteral("Mode:          GUIDED ERASE ENTIRE DISK\n");
             s += QStringLiteral("Target disk:   %1\n").arg(m_diskCombo->currentData().toString());
-            s += QStringLiteral("Layout:        2 MiB BIOS-GRUB + 128 MiB ESP (FAT32) + 1.5 GiB VELQI_SYS (A/B) + VELQI_DATA (ext4)\n");
+            s += QStringLiteral("Layout:        2 MiB BIOS-GRUB + 128 MiB ESP (FAT32) + 2.5 GiB VELQI_SYS (A/B) + VELQI_DATA (ext4)\n");
         } else {
             s += QStringLiteral("Mode:          EXISTING PARTITIONS\n");
             s += QStringLiteral("System part:   %1 (formatted ext4 as VELQI_SYS)\n").arg(m_sysPartCombo->currentData().toString());
@@ -457,7 +457,7 @@ private:
             const QString target = m_modeGuided->isChecked() ? m_diskCombo->currentData().toString()
                                                              : (m_sysPartCombo->currentData().toString() + QStringLiteral(" & ") + m_dataPartCombo->currentData().toString());
             if (!Velqi::ConfirmDialog::ask(this, QStringLiteral("Confirm Disk Write"),
-                                           QStringLiteral("Proceed with formatting %1 and installing Velqi OS 0.2.0?").arg(target),
+                                           QStringLiteral("Proceed with formatting %1 and installing Velqi OS 0.2.1?").arg(target),
                                            QStringLiteral("Format & Install"), true)) {
                 return;
             }

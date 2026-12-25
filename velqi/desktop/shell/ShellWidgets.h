@@ -135,6 +135,7 @@ private:
     void rebuildGrid(const QString &filter);
     void applyTheme();
 
+    bool m_gamesOnly = false;
     SearchBar *m_search = nullptr;
     QWidget *m_gridContainer = nullptr;
     QGridLayout *m_grid = nullptr;

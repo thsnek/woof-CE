@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reproducible end-to-end Velqi OS 0.2.0 build script (multi-arch: x86_64 primary + x86 legacy)
+# Reproducible end-to-end Velqi OS 0.2.1 build script (multi-arch: x86_64 primary + x86 legacy)
 # Produces hybrid Legacy BIOS + UEFI GRUB2 bootable ISO and persistent A/B GPT QCOW2 images.
 set -euo pipefail
 

@@ -13,6 +13,11 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QMouseEvent>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QDesktopServices>
+#include <QFile>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QProcess>
@@ -20,7 +25,22 @@
 #include <QScrollArea>
 #include <QVBoxLayout>
 
+class AppEntry : public Velqi::Surface {
+public:
+    explicit AppEntry(QWidget *parent) : Surface(Low, 10, parent) {
+        setCursor(Qt::PointingHandCursor);
+    }
+    Velqi::Button *details = nullptr;
+protected:
+    void mouseReleaseEvent(QMouseEvent *event) override {
+        if (event->button() == Qt::LeftButton && rect().contains(event->pos()))
+            details->click();
+    }
+};
+
 struct StorePkg {
+    QJsonObject metadata;
+    bool update = false;
     QString id;
     QString name;
     QString version;
@@ -71,7 +91,7 @@ public:
         headerExtraLayout()->addWidget(refreshBtn);
 
         auto *root = new QVBoxLayout(contentWidget());
-        root->setContentsMargins(24, 14, 24, 14);
+        root->setContentsMargins(16, 10, 16, 10);
         root->setSpacing(12);
 
         // Header + Activity toggle
@@ -80,7 +100,7 @@ public:
         hdrCol->setSpacing(2);
         auto *hTitle = new QLabel(QStringLiteral("Applications & Drivers"), contentWidget());
         hTitle->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::HeadlineLarge));
-        auto *hSub = new QLabel(QStringLiteral("Signed Velqi packages, alternative browsers, and optional hardware firmware packs"), contentWidget());
+        auto *hSub = new QLabel(QStringLiteral("Available for this system · Select an application for details"), contentWidget());
         hSub->setObjectName(QStringLiteral("storeMuted"));
         hdrCol->addWidget(hTitle);
         hdrCol->addWidget(hSub);
@@ -115,7 +135,7 @@ public:
         const QStringList cats = {
             QStringLiteral("All"), QStringLiteral("Installed"), QStringLiteral("Internet"),
             QStringLiteral("Productivity"), QStringLiteral("Media"), QStringLiteral("Developer"),
-            QStringLiteral("Drivers")
+            QStringLiteral("Drivers"), QStringLiteral("Games")
         };
         for (const QString &c : cats) {
             auto *ch = new Velqi::Chip(c, true, contentWidget());
@@ -225,6 +245,8 @@ private:
                 for (const QJsonValue &v : doc.array()) {
                     QJsonObject o = v.toObject();
                     StorePkg pkg;
+                    pkg.metadata = o;
+                    pkg.update = o.value("update_available").toBool();
                     pkg.id = o.value(QStringLiteral("id")).toString();
                     pkg.name = o.value(QStringLiteral("name")).toString(pkg.id);
                     pkg.version = o.value(QStringLiteral("version")).toString();
@@ -235,10 +257,14 @@ private:
                     pkg.arch = o.value(QStringLiteral("arch")).toString(QStringLiteral("all"));
                     pkg.archCompatible = o.value(QStringLiteral("arch_compatible")).toBool(true);
                     pkg.size = qint64(o.value(QStringLiteral("size")).toDouble());
-                    if (!pkg.installedVersion.isEmpty() && pkg.installedVersion != pkg.version)
+                    if (pkg.update)
                         ++pendingUpdates;
                     if (!pkg.id.isEmpty()) m_pkgs.append(pkg);
                 }
+            }
+            if (!doc.isArray()) {
+                m_logWrap->show();
+                appendLog("Catalog unavailable. Refresh the repositories. " + QString::fromUtf8(p->readAllStandardError()));
             }
             m_updateAllBtn->setVisible(pendingUpdates > 0);
             if (pendingUpdates > 0) m_updateAllBtn->setText(QStringLiteral("Update All (%1)").arg(pendingUpdates));
@@ -249,6 +275,10 @@ private:
     }
 
     void runPkgCmd(const QStringList &args) {
+        if (m_busy) return;
+        m_busy = true;
+        m_catalogHost->setEnabled(false);
+        m_updateAllBtn->setEnabled(false);
         m_progWrap->show();
         m_progBar->setValue(10);
         m_progLbl->setText(QStringLiteral("Running velqi-pkg %1...").arg(args.join(' ')));
@@ -260,6 +290,9 @@ private:
             appendLog(QString::fromUtf8(proc->readAllStandardOutput()));
         });
         connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, proc](int code, QProcess::ExitStatus) {
+            m_busy = false;
+            m_catalogHost->setEnabled(true);
+            m_updateAllBtn->setEnabled(true);
             if (code == 0) {
                 m_progBar->setValue(100);
                 m_progLbl->setText(QStringLiteral("Operation completed successfully."));
@@ -270,10 +303,97 @@ private:
             Velqi::Ipc::notifyAppsChanged();
             loadLocalCatalog();
         });
+        connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
+            if (error != QProcess::FailedToStart) return;
+            m_busy = false;
+            m_catalogHost->setEnabled(true);
+            m_updateAllBtn->setEnabled(true);
+            m_progLbl->setText(proc->errorString());
+            proc->deleteLater();
+        });
         proc->start(QStringLiteral("velqi-pkg"), args);
     }
 
     void refreshCatalog() { runPkgCmd({QStringLiteral("update")}); }
+
+    void showDetails(const StorePkg &pkg) {
+        QDialog dialog(this);
+        dialog.setWindowTitle(pkg.name);
+        dialog.resize(560, 480);
+        auto *layout = new QVBoxLayout(&dialog);
+        auto *heading = new QLabel(pkg.name);
+        heading->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::HeadlineMedium));
+        layout->addWidget(heading);
+        auto *scroll = new QScrollArea;
+        scroll->setWidgetResizable(true);
+        auto *body = new QWidget;
+        auto *fields = new QVBoxLayout(body);
+        fields->setAlignment(Qt::AlignTop);
+        auto field = [fields](QString text) {
+            auto *label = new QLabel;
+            label->setTextFormat(Qt::PlainText);
+            label->setText(text);
+            label->setWordWrap(true);
+            label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            fields->addWidget(label);
+        };
+        const auto meta = pkg.metadata;
+        const auto deb = meta["deb_package"].toString();
+        field(pkg.description);
+        field(pkg.category + "  ·  " + pkg.arch + "  ·  " + pkg.version);
+        if (!pkg.installedVersion.isEmpty()) field("Installed version  " + pkg.installedVersion);
+        field("Package download  " + (pkg.size ? fmtPkgSize(pkg.size) : QString("Unavailable")));
+        field("Developer  " + meta["developer"].toString("Unavailable"));
+        if (meta.contains("homepage")) field("Project  " + meta["homepage"].toString());
+        field("Maintainer  " + meta["maintainer"].toString("Unavailable"));
+        field("License  " + meta["license"].toString("See package copyright"));
+        if (!deb.isEmpty()) {
+            auto *license = new Velqi::Button("Debian package and copyright", Velqi::Button::Text, body);
+            fields->addWidget(license, 0, Qt::AlignLeft);
+            connect(license, &QAbstractButton::clicked, &dialog, [deb] {
+                QDesktopServices::openUrl(QUrl("https://packages.debian.org/bookworm/" + deb + ""));
+            });
+            auto *shot = new QLabel;
+            shot->hide();
+            fields->addWidget(shot);
+            auto *network = new QNetworkAccessManager(body);
+            QNetworkRequest request(QUrl(meta["screenshot"].toString("https://screenshots.debian.net/screenshot/" + deb)));
+            request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+            request.setTransferTimeout(8000);
+            auto *reply = network->get(request);
+            connect(reply, &QNetworkReply::finished, shot, [reply, shot] {
+                QPixmap image;
+                if (reply->error() == QNetworkReply::NoError && image.loadFromData(reply->readAll())) {
+                    shot->setPixmap(image.scaled(440, 240, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+                    shot->show();
+                }
+                reply->deleteLater();
+            });
+        }
+        field("Dependencies  " + meta["dependencies"].toString("Unavailable"));
+        scroll->setWidget(body);
+        layout->addWidget(scroll, 1);
+        auto *buttons = new QHBoxLayout;
+        auto *back = new Velqi::Button("Back", Velqi::Button::Text, &dialog);
+        connect(back, &QAbstractButton::clicked, &dialog, &QDialog::reject);
+        buttons->addWidget(back);
+        buttons->addStretch();
+        auto action = [&](QString label, QString command) {
+            auto *button = new Velqi::Button(label, command == "remove" ? Velqi::Button::Danger : Velqi::Button::Filled, &dialog);
+            connect(button, &QAbstractButton::clicked, &dialog, [&, command] {
+                dialog.accept();
+                runPkgCmd({command, pkg.id});
+            });
+            buttons->addWidget(button);
+        };
+        if (pkg.installedVersion.isEmpty()) action("Install", "install");
+        else {
+            action("Remove", "remove");
+            if (pkg.update) action("Update", "install");
+        }
+        layout->addLayout(buttons);
+        dialog.exec();
+    }
 
     void renderCatalog() {
         while (QLayoutItem *it = m_catalogLay->takeAt(0)) {
@@ -295,12 +415,13 @@ private:
             if (m_category != QStringLiteral("All") && m_category != QStringLiteral("Installed")
                 && pkg.category.compare(m_category, Qt::CaseInsensitive) != 0) continue;
             if (!q.isEmpty() && !pkg.name.contains(q, Qt::CaseInsensitive)
+                && !pkg.id.contains(q, Qt::CaseInsensitive) && !pkg.category.contains(q, Qt::CaseInsensitive)
                 && !pkg.description.contains(q, Qt::CaseInsensitive)) continue;
 
-            auto *card = new Velqi::Surface(Velqi::Surface::Low, 12, gridHost);
+            auto *card = new AppEntry(gridHost);
             card->setBordered(true);
             auto *cl = new QHBoxLayout(card);
-            cl->setContentsMargins(16, 14, 16, 14);
+            cl->setContentsMargins(12, 10, 12, 10);
             cl->setSpacing(14);
 
             auto *ic = new QLabel(card);
@@ -331,26 +452,11 @@ private:
 
             auto *actions = new QHBoxLayout();
             actions->setSpacing(8);
-            QString id = pkg.id;
-            if (pkg.installedVersion.isEmpty()) {
-                auto *inst = new Velqi::Button(pkg.archCompatible ? QStringLiteral("Install") : QStringLiteral("Incompatible"),
-                                               Velqi::Button::Filled, card);
-                inst->setMinimumHeight(30);
-                inst->setEnabled(pkg.archCompatible);
-                connect(inst, &QAbstractButton::clicked, this, [this, id]() { runPkgCmd({QStringLiteral("install"), id}); });
-                actions->addWidget(inst);
-            } else {
-                if (pkg.installedVersion != pkg.version) {
-                    auto *upd = new Velqi::Button(QStringLiteral("Update"), Velqi::Button::Filled, card);
-                    upd->setMinimumHeight(30);
-                    connect(upd, &QAbstractButton::clicked, this, [this, id]() { runPkgCmd({QStringLiteral("install"), id}); });
-                    actions->addWidget(upd);
-                }
-                auto *rem = new Velqi::Button(QStringLiteral("Remove"), Velqi::Button::Tonal, card);
-                rem->setMinimumHeight(30);
-                connect(rem, &QAbstractButton::clicked, this, [this, id]() { runPkgCmd({QStringLiteral("remove"), id}); });
-                actions->addWidget(rem);
-            }
+            card->details = new Velqi::Button("Details", Velqi::Button::Text, card);
+            card->details->setAccessibleName("Details for " + pkg.name);
+            connect(card->details, &QAbstractButton::clicked, this, [this, pkg] { showDetails(pkg); });
+            actions->addWidget(card->details);
+            if (!pkg.installedVersion.isEmpty()) actions->addWidget(new QLabel(pkg.update ? "Update available" : "Installed", card));
             actions->addStretch(1);
 
             info->addLayout(nmRow);
@@ -374,6 +480,7 @@ private:
         m_catalogLay->addWidget(gridHost);
     }
 
+    bool m_busy = false;
     Velqi::SearchBar *m_search = nullptr;
     Velqi::Button *m_updateAllBtn = nullptr;
     Velqi::Surface *m_progWrap = nullptr;

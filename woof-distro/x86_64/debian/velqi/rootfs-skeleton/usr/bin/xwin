@@ -1,5 +1,5 @@
 #!/bin/sh
-# Velqi OS 0.2.0 streamlined X11 launcher (supports KMS/DRM and UEFI efifb/fbdev seamlessly)
+# Velqi OS 0.2.1 streamlined X11 launcher (supports KMS/DRM and UEFI efifb/fbdev seamlessly)
 
 [ -z "$DISPLAY" ] || exit 0
 command -v Xorg >/dev/null 2>&1 || exit 1
@@ -45,12 +45,13 @@ echo "xorg_start $UP" >> /tmp/velqi-boot-profile.log 2>/dev/null || true
 
 LOGFILE="/tmp/xerrs.log"
 
+rm -f /run/velqi-power-action
 while true; do
   /usr/bin/xinit /root/.xinitrc -- /usr/bin/Xorg :0 -nolisten tcp -noreset -keeptty vt1 >"$LOGFILE" 2>&1
 
-  if [ -f /tmp/velqi-power-action ]; then
-    ACTION="$(cat /tmp/velqi-power-action)"
-    rm -f /tmp/velqi-power-action
+  if [ -f /run/velqi-power-action ]; then
+    ACTION="$(cat /run/velqi-power-action)"
+    rm -f /run/velqi-power-action
     case "$ACTION" in
       reboot)   exec /sbin/reboot ;;
       poweroff) exec /sbin/poweroff ;;

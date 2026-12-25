@@ -135,6 +135,11 @@ void Button::paintEvent(QPaintEvent *) {
     pt.setPen(border.alpha() > 0 ? QPen(border, 1.0) : Qt::NoPen);
     pt.drawRoundedRect(r, rad, rad);
 
+    if (hasFocus()) {
+        pt.setBrush(Qt::NoBrush);
+        pt.setPen(QPen(m_style == Filled ? p.onPrimary : p.primary, 1.5));
+        pt.drawRoundedRect(r.adjusted(2, 2, -2, -2), 7, 7);
+    }
     QFontMetrics fm(font());
     const int textW = text().isEmpty() ? 0 : fm.horizontalAdvance(text());
     const int gap = (!m_iconName.isEmpty() && !text().isEmpty()) ? 7 : 0;
@@ -205,6 +210,11 @@ void IconButton::paintEvent(QPaintEvent *) {
         pt.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), rad, rad);
     }
 
+    if (hasFocus()) {
+        pt.setBrush(Qt::NoBrush);
+        pt.setPen(QPen(p.primary, 1.5));
+        pt.drawRoundedRect(rect().adjusted(2,2,-2,-2), 8, 8);
+    }
     QPixmap pm = Icon::pixmap(m_iconName, m_iconSize, fg);
     pt.drawPixmap((width() - m_iconSize) / 2, (height() - m_iconSize) / 2, pm);
 }
@@ -640,6 +650,7 @@ void Chip::paintEvent(QPaintEvent *) {
         bg = Theme::blend(bg, fg, 0.08);
 
     pt.setPen(m_customTone || isChecked() ? Qt::NoPen : QPen(p.outlineVariant, 0.8));
+    if (hasFocus()) pt.setPen(QPen(p.primary, 1.6));
     pt.setBrush(bg);
     pt.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8.0, 8.0);
 
@@ -796,16 +807,16 @@ void PowerMenuDialog::executeAction(Action action) {
         Ipc::requestLock();
     } else if (action == Logout) {
         QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"),
-            QStringLiteral("pkill -TERM -x openbox || pkill -TERM -x velqi-session")});
+            QStringLiteral("pkill -TERM -P \"$VELQI_SESSION_PID\" -x velqi-shell")});
     } else if (action == Suspend) {
         QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"),
-            QStringLiteral("velqi-notify --lock; sleep 0.3; echo mem > /sys/power/state")});
+            QStringLiteral("velqi-notify --lock; sleep 0.3; state=mem; grep -qw mem /sys/power/state || state=freeze; echo $state > /sys/power/state")});
     } else if (action == Reboot) {
         QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"),
-            QStringLiteral("sync; command -v wmreboot >/dev/null && wmreboot || reboot")});
+            QStringLiteral("echo reboot > /run/velqi-power-action && sync && pkill -TERM -P \"$VELQI_SESSION_PID\" -x velqi-shell")});
     } else if (action == Shutdown) {
         QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"),
-            QStringLiteral("sync; command -v wmpoweroff >/dev/null && wmpoweroff || poweroff")});
+            QStringLiteral("echo poweroff > /run/velqi-power-action && sync && pkill -TERM -P \"$VELQI_SESSION_PID\" -x velqi-shell")});
     }
 }
 

@@ -7,6 +7,8 @@
 #include <QApplication>
 #include <QBitmap>
 #include <QDir>
+#include <QMessageBox>
+#include <QTimer>
 #include <QFile>
 #include <QImageReader>
 #include <QKeyEvent>
@@ -289,7 +291,15 @@ AppLauncher::AppLauncher(QWidget *parent)
             }
         }
     });
-    root->addWidget(m_search);
+    auto *filters = new QHBoxLayout;
+    filters->addWidget(m_search, 1);
+    auto *games = new Chip(QStringLiteral("Games"), true, this);
+    filters->addWidget(games);
+    connect(games, &QAbstractButton::toggled, this, [this](bool checked) {
+        m_gamesOnly = checked;
+        rebuildGrid(m_search->text());
+    });
+    root->addLayout(filters);
 
     auto *scroll = new QScrollArea(this);
     scroll->setWidgetResizable(true);
@@ -365,6 +375,7 @@ void AppLauncher::reloadApps() {
                 QString k = line.left(eq).trimmed(), v = line.mid(eq + 1).trimmed();
                 if (k == QStringLiteral("Name") && e.name.isEmpty()) e.name = v;
                 else if (k == QStringLiteral("Comment") && e.comment.isEmpty()) e.comment = v;
+                else if (k == QStringLiteral("Categories")) e.category = v;
                 else if (k == QStringLiteral("Exec")) e.exec = v;
                 else if (k == QStringLiteral("Icon")) e.icon = v;
                 else if (k == QStringLiteral("NoDisplay") && v.compare(QStringLiteral("true"), Qt::CaseInsensitive) == 0) noDisplay = true;
@@ -391,6 +402,7 @@ void AppLauncher::rebuildGrid(const QString &filter) {
     int col = 0, row = 0;
     const int cols = 6;
     for (const auto &e : m_entries) {
+        if (m_gamesOnly && !e.category.split(';').contains(QStringLiteral("Game"))) continue;
         if (!q.isEmpty() && !e.name.contains(q, Qt::CaseInsensitive) && !e.comment.contains(q, Qt::CaseInsensitive))
             continue;
         auto *tile = new LauncherIconTile(e.icon.isEmpty() ? e.id : e.icon, e.name, m_gridContainer);
@@ -1350,6 +1362,43 @@ void ShellController::start() {
     Theme::instance().applyToApplication();
 
     m_canvas = new DesktopCanvas();
+    if (qEnvironmentVariableIsSet("VELQI_LIVE")) {
+        auto install = [] {
+            if (!QProcess::startDetached(QStringLiteral("velqi-installer"), QStringList{}))
+                QMessageBox::warning(nullptr, QStringLiteral("Install Velqi OS"),
+                                     QStringLiteral("The installer could not start. Check the live media."));
+        };
+        auto *shortcut = new Button(QStringLiteral("Install Velqi OS"), Button::Tonal, m_canvas);
+        shortcut->setIconName(QStringLiteral("installer"), 20);
+        shortcut->move(20, 72);
+        shortcut->adjustSize();
+        connect(shortcut, &QAbstractButton::clicked, m_canvas, install);
+        QTimer::singleShot(350, m_canvas, [install] {
+            auto *dialog = new QDialog;
+            dialog->setAttribute(Qt::WA_DeleteOnClose);
+            dialog->setWindowTitle(QStringLiteral("Welcome to Velqi OS"));
+            auto *layout = new QVBoxLayout(dialog);
+            layout->setContentsMargins(24,22,24,22);
+            layout->setSpacing(14);
+            auto *title = new QLabel(QStringLiteral("Welcome to Velqi OS"));
+            title->setFont(Theme::instance().font(TypeRole::HeadlineMedium));
+            layout->addWidget(title);
+            layout->addWidget(new QLabel(QStringLiteral("Try a temporary session. Changes are lost on restart.\nInstall to a disk to keep your apps, files and settings.")));
+            auto *actions = new QHBoxLayout;
+            auto *live = new Button(QStringLiteral("Try Velqi OS"), Button::Tonal, dialog);
+            auto *disk = new Button(QStringLiteral("Install Velqi OS"), Button::Filled, dialog);
+            actions->addWidget(live);
+            actions->addWidget(disk);
+            layout->addLayout(actions);
+            QObject::connect(live, &QAbstractButton::clicked, dialog, &QDialog::accept);
+            QObject::connect(disk, &QAbstractButton::clicked, dialog, [dialog, install] {
+                dialog->accept();
+                install();
+            });
+            dialog->show();
+            live->setFocus();
+        });
+    }
     m_shelf = new VelqiShelf();
 
     connect(m_canvas, &DesktopCanvas::desktopClicked, this, &ShellController::hidePopups);

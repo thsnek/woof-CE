@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetch official Woof-CE usrmerge huge kernel for Velqi OS 0.2.0 (x86_64 desktop or x86 VM/legacy).
+# Fetch official Woof-CE usrmerge huge kernel for Velqi OS 0.2.1 (x86_64 desktop or x86 VM/legacy).
 # Preserves unmodified upstream kernels while trimming datacenter-only drivers.
 set -euo pipefail
 

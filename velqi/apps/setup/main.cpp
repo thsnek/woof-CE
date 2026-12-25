@@ -122,7 +122,7 @@ private:
         auto *logo = new QLabel(w);
         logo->setAlignment(Qt::AlignCenter);
         logo->setPixmap(Velqi::Icon::appPixmap(QStringLiteral("velqi"), 72));
-        auto *title = new QLabel(QStringLiteral("Welcome to Velqi OS 0.2.0"), w);
+        auto *title = new QLabel(QStringLiteral("Welcome to Velqi OS 0.2.1"), w);
         title->setAlignment(Qt::AlignCenter);
         title->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::DisplayMedium));
         auto *sub = new QLabel(QStringLiteral(
@@ -465,10 +465,10 @@ private:
         // 6. Persist setup-complete markers so OOBE never re-runs
         QDir().mkpath(QStringLiteral("/var/lib/velqi"));
         QFile f1(QStringLiteral("/var/lib/velqi/setup-complete"));
-        if (f1.open(QIODevice::WriteOnly | QIODevice::Truncate)) f1.write("0.2.0\n");
+        if (f1.open(QIODevice::WriteOnly | QIODevice::Truncate)) f1.write("0.2.1\n");
         QFile::remove(QStringLiteral("/var/lib/velqi/needs-setup"));
         QFile f2(QDir::homePath() + QStringLiteral("/.config/velqi/setup-done"));
-        if (f2.open(QIODevice::WriteOnly | QIODevice::Truncate)) f2.write("0.2.0\n");
+        if (f2.open(QIODevice::WriteOnly | QIODevice::Truncate)) f2.write("0.2.1\n");
 
         Velqi::Ipc::notifyDesktopChanged();
         close();

@@ -140,7 +140,7 @@ public:
         // Calm bottom row with single unified Power menu button
         auto *bottom = new QHBoxLayout();
         bottom->setSpacing(8);
-        auto *ver = new QLabel(QStringLiteral("Velqi OS 0.2.0"), this);
+        auto *ver = new QLabel(QStringLiteral("Velqi OS 0.2.1"), this);
         ver->setFont(t.font(Velqi::TypeRole::LabelMedium));
         ver->setStyleSheet(QStringLiteral("color: rgba(244,245,247,0.65); background: transparent;"));
 

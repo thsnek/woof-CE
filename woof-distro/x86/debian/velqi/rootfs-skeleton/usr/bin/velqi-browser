@@ -1,5 +1,5 @@
 #!/bin/sh
-# Velqi OS 0.2.0 default web browser launcher
+# Velqi OS 0.2.1 default web browser launcher
 export MOZ_ENABLE_WAYLAND=0
 export MOZ_USE_XINPUT2=1
 export GTK_THEME=Adwaita:dark

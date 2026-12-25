@@ -462,17 +462,27 @@ QString Theme::buildStyleSheet() const {
             background: transparent;
             border: none;
         }
+        QPushButton, QToolButton, QComboBox { outline: none; }
+        QPushButton, QToolButton {
+            border: 1px solid transparent;
+            border-radius: 7px;
+            background-color: %4;
+            padding: 4px 8px;
+        }
+        QPushButton:hover, QToolButton:hover, QComboBox:hover { background-color: %6; }
+        QPushButton:checked, QToolButton:checked { background-color: %2; color: %3; }
+        QPushButton:focus, QToolButton:focus { border-color: %5; }
         QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QComboBox {
             background-color: %4;
             color: %1;
             border: 1px solid %8;
             border-radius: 8px;
-            padding: 6px 11px;
+            padding: 5px 9px;
         }
         QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QSpinBox:focus, QComboBox:focus {
             border: 1px solid %5;
         }
-        QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {
+        QPushButton:disabled, QToolButton:disabled, QTextEdit:disabled, QPlainTextEdit:disabled, QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {
             color: %10;
             background-color: %9;
         }

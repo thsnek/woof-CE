@@ -1,0 +1,92 @@
+{
+  "audacious": {
+    "license": "BSD-2-Clause",
+    "screenshot": "https://appstream.debian.org/media/bookworm/a/au/audacious.desktop/b4214d0ccd156573710b707fad721fc2/screenshots/image-1_752x423.png"
+  },
+  "epiphany-browser": {
+    "developer": "The GNOME Project",
+    "license": "GPL-3.0+",
+    "screenshot": "https://appstream.debian.org/media/bookworm/org/gnome/Epiphany.desktop/3a2b43eaf8a33b4bee007da5c276a71d/screenshots/image-1_752x557.png"
+  },
+  "falkon": {
+    "license": "GPL-3.0+",
+    "screenshot": "https://appstream.debian.org/media/bookworm/org/kde/falkon.desktop/85250699e0338b391e4456fc6f2d980c/screenshots/image-1_752x505.png"
+  },
+  "featherpad": {
+    "developer": "Pedram Pourang, a.k.a. Tsu Jan",
+    "license": "GPL-3.0",
+    "screenshot": "https://appstream.debian.org/media/bookworm/com/github/FeatherPad/5150360d5895218f72b4570b44a93fe8/screenshots/image-1_624x480.png"
+  },
+  "filezilla": {
+    "license": "GPL-2.0-or-later",
+    "screenshot": "https://appstream.debian.org/media/bookworm/org/filezilla-project/FileZilla/6870ecd00b9a24283286cde5b4b3c5f7/screenshots/image-1_752x585.png"
+  },
+  "galculator": {
+    "license": "GPL-2.0+",
+    "screenshot": "https://appstream.debian.org/media/bookworm/g/ga/galculator.desktop/cb62fa632158178286c1886a3c12e9c8/screenshots/image-1_624x351.png"
+  },
+  "gimp": {
+    "developer": "The GIMP team",
+    "license": "GPL-3.0+ AND LGPL-3.0+",
+    "screenshot": "https://appstream.debian.org/media/bookworm/org/gimp/GIMP/4cbfed10d01806df53e92f41cb217c5f/screenshots/image-1_1248x702.png"
+  },
+  "gnome-2048": {
+    "developer": "The GNOME Project",
+    "license": "GPL-3.0+",
+    "screenshot": "https://appstream.debian.org/media/bookworm/org/gnome/TwentyFortyEight/5eae4131a257f6b368baefe86d1d53e7/screenshots/image-1_624x668.png"
+  },
+  "gnome-chess": {
+    "developer": "The GNOME Project",
+    "license": "GPL-3.0+",
+    "screenshot": "https://appstream.debian.org/media/bookworm/org/gnome/Chess/0f9f53253a8d164c2cea86a6785f7890/screenshots/image-1_752x614.png"
+  },
+  "gnome-mahjongg": {
+    "developer": "The GNOME Project",
+    "license": "GPL-2.0+ and CC-BY-SA-3.0",
+    "screenshot": "https://appstream.debian.org/media/bookworm/org/gnome/Mahjongg/f69112497ba65a800352105b2a10ea1b/screenshots/image-1_752x405.png"
+  },
+  "gnome-mines": {
+    "developer": "The GNOME Project",
+    "license": "GPL-3.0+",
+    "screenshot": "https://appstream.debian.org/media/bookworm/org/gnome/Mines/2282e300cc1d4dd26640b91b92524ff4/screenshots/image-1_624x469.png"
+  },
+  "gnome-nibbles": {
+    "developer": "The GNOME Project",
+    "license": "GPL-3.0+",
+    "screenshot": "https://appstream.debian.org/media/bookworm/org/gnome/Nibbles.desktop/223838fe3d384059295f50ee02aeb13f/screenshots/image-1_752x470.png"
+  },
+  "gnome-sudoku": {
+    "developer": "The GNOME Project",
+    "license": "GPL-3.0+",
+    "screenshot": "https://appstream.debian.org/media/bookworm/org/gnome/Sudoku/d7de037bfcff343f61a87064d9134691/screenshots/image-1_752x701.png"
+  },
+  "lximage-qt": {
+    "license": "GPL-2.0-only",
+    "screenshot": "https://appstream.debian.org/media/bookworm/io/github/lxqt.lximage-qt/9140e1b919861b429847b1c9c93d292e/screenshots/image-1_752x517.png"
+  },
+  "mousepad": {
+    "developer": "The Mousepad developers",
+    "license": "GPL-2.0+",
+    "screenshot": "https://appstream.debian.org/media/bookworm/org/xfce/mousepad/b7c1ef9befac561623cccf211ff4c29b/screenshots/image-1_624x696.png"
+  },
+  "mpv": {
+    "developer": "mpv.io",
+    "license": "GPL-2.0-or-later AND LGPL-2.0-or-later",
+    "screenshot": "https://appstream.debian.org/media/bookworm/io/mpv/mpv/7e90e261f183f4251efe6b11ae034bab/screenshots/image-1_752x472.png"
+  },
+  "qalculate-gtk": {
+    "developer": "Hanna Knutsson",
+    "license": "GPL-2.0+",
+    "screenshot": "https://appstream.debian.org/media/bookworm/q/qa/qalculate-gtk.desktop/8972cac1b829aea3b6f0904ce5d51b26/screenshots/image-1_624x631.png"
+  },
+  "quadrapassel": {
+    "developer": "The GNOME Project",
+    "license": "GPL-2.0+ and CC-BY-SA-3.0",
+    "screenshot": "https://appstream.debian.org/media/bookworm/org/gnome/Quadrapassel/9fa54daa2a75f980af39f938be966219/screenshots/image-1_624x399.png"
+  },
+  "supertux": {
+    "developer": "The SuperTux Team",
+    "license": "GPL-3.0+ AND CC-BY-SA-2.0",
+    "screenshot": "https://appstream.debian.org/media/bookworm/org/supertuxproject/SuperTux/1c7a716f3426b478401a43fa33102392/screenshots/image-1_1248x702.png"
+  }
+}

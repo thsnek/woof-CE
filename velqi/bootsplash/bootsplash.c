@@ -1,5 +1,5 @@
 /*
- * velqi-bootsplash: Lightweight early-boot Linux framebuffer splash for Velqi OS 0.2.0.
+ * velqi-bootsplash: Lightweight early-boot Linux framebuffer splash for Velqi OS 0.2.1.
  * Renders the minimalist Velqi folded geometric V-mark, real boot stage status text,
  * optional error banner, and subtle progress bar directly onto /dev/fb0.
  * Zero X11/Qt/GPU dependencies. Honors Esc/verbose boot mode via /run/velqi-verbose-boot.
@@ -276,7 +276,7 @@ int main(int argc, char **argv) {
     fill_quad_aa(&fb, rx, ry, 123, 168, 140);
     fill_quad_aa(&fb, lx, ly, 234, 236, 239);
 
-    draw_text_centered(&fb, (int)cx, (int)(cy + 46.0f * s), "VELQI OS 0.2.0", 2, 234, 236, 239);
+    draw_text_centered(&fb, (int)cx, (int)(cy + 46.0f * s), "VELQI OS 0.2.1", 2, 234, 236, 239);
 
     int bar_w = (int)(210.0f * s);
     int bar_h = 4;

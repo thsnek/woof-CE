@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(VelqiOS VERSION 0.2.0 LANGUAGES C CXX)
+project(VelqiOS VERSION 0.2.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -66,3 +66,15 @@ install(PROGRAMS
     tools/velqi-firewall
     tools/velqi-install-backend
     DESTINATION bin)
+install(FILES tools/catalog.tsv tools/appstream.json DESTINATION share/velqi)
+
+option(VELQI_TESTS "Build host-side Velqi regression checks" OFF)
+if(VELQI_TESTS)
+    enable_testing()
+    find_package(Qt5 REQUIRED COMPONENTS Test)
+    add_executable(velqi-theme-test tests/theme.cpp)
+    target_link_libraries(velqi-theme-test PRIVATE velqi Qt5::Test)
+    add_test(NAME theme COMMAND velqi-theme-test)
+    set_tests_properties(theme PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    add_test(NAME session COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/session.sh)
+endif()
