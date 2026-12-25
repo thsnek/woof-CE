@@ -1,0 +1,67 @@
+name: Velqi release image tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Successful Velqi build run ID
+        required: true
+        type: string
+  push:
+    branches: [velqi-0.2.1]
+    paths:
+      - 'tests/velqi/**'
+      - '.github/workflows/velqi-vm.yml'
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, x86]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Locate matching build
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.build_run }}
+        run: |
+          if [ -z "$RUN_ID" ]; then
+            source_sha=$(git log -1 --format=%H -- velqi woof-code woof-distro scripts .github/workflows/velqi-build.yml)
+            RUN_ID=$(gh run list --workflow velqi-build.yml --commit "$source_sha" --limit 1 --json databaseId --jq '.[0].databaseId')
+          fi
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          echo "run=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "Testing artifacts from build $RUN_ID"
+          while [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq .status)" != completed ]; do
+            sleep 30
+          done
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.build.outputs.run }}
+          pattern: velqi-${{ matrix.arch }}-*
+          merge-multiple: true
+          path: media
+      - name: Install VM test tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf python3-pil tesseract-ocr tesseract-ocr-eng
+          if [ -e /dev/kvm ]; then sudo chown "$USER" /dev/kvm; fi
+      - name: Test live install, independent BIOS boot and UEFI disk
+        run: |
+          /usr/bin/python3 -u tests/velqi/boot.py media/*-${{ matrix.arch }}.iso media/*-${{ matrix.arch }}.qcow2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vm-evidence-${{ matrix.arch }}
+          path: boot-results/

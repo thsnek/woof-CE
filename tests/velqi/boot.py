@@ -1,0 +1,159 @@
+"""Exercise release media in QEMU. The installer only sees a new disposable disk."""
+import argparse
+import csv
+import io
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import tempfile
+import time
+from contextlib import contextmanager
+
+from PIL import Image, ImageOps
+
+
+def ocr(image):
+    gray = ImageOps.invert(image.convert("L"))
+    data = io.BytesIO()
+    gray.resize((gray.width * 2, gray.height * 2)).save(data, "PNG")
+    result = subprocess.run(["tesseract", "stdin", "stdout", "--psm", "11", "tsv"],
+                            input=data.getvalue(), stdout=subprocess.PIPE, check=True,
+                            env=dict(os.environ, OMP_THREAD_LIMIT="1"))
+    return [w for w in csv.DictReader(io.StringIO(result.stdout.decode()), delimiter="\t")
+            if w["text"].strip()]
+
+
+def button(image, danger=False):
+    # Identify a wide, flat fill with rounded corners, excluding the shelf.
+    pixels = image.convert("RGB").load()
+    hits = []
+    for y in range(20, image.height - 46, 2):
+        start = 0
+        for x in range(1, image.width):
+            if pixels[x,y] != pixels[start,y]:
+                if 60 < x-start < 330:
+                    r,g,b = pixels[start,y]
+                    lightness = (max(r, g, b) + min(r, g, b)) / 2
+                    is_primary = min(r, g, b) > 95 and 143 < lightness < 200
+                    if (danger and (r,g,b) == (84,37,35)) or (not danger and is_primary):
+                        hits.append(((start+x)//2, y, x-start, pixels[start,y]))
+                start = x
+    for x,y,width,color in reversed(hits):
+        if y > 24 and sum(pixels[x-width//2+6,y-i] == color for i in range(22)) >= 16:
+            return x,y-15
+    raise ValueError("Could not locate the action button")
+
+
+class Monitor:
+    def __init__(self, sock, dest):
+        self.stream = sock.makefile("rwb", buffering=0)
+        self.dest = dest
+        self.read()
+        self.execute("qmp_capabilities")
+
+    def read(self):
+        return json.loads(self.stream.readline())
+
+    def execute(self, command, **args):
+        self.stream.write(json.dumps(dict(execute=command, arguments=args)).encode()+b"\n")
+        while True:
+            response = self.read()
+            if "error" in response:
+                raise RuntimeError(response)
+            if "return" in response:
+                return response["return"]
+
+    def wait(self, stage, phrase, seconds=180):
+        end = time.monotonic() + seconds
+        path = self.dest / (stage+".ppm")
+        while time.monotonic() < end:
+            time.sleep(4)
+            self.execute("screendump", filename=str(path))
+            with Image.open(path) as shot:
+                self.image = shot.convert("RGB")
+            path.unlink()
+            self.image.save(path.with_suffix(".png"))
+            self.words = ocr(self.image)
+            text = " ".join(w["text"] for w in self.words).lower()
+            print(stage, text[:450], flush=True)
+            if phrase in text:
+                return
+        raise TimeoutError(f"{stage} did not show {phrase!r}")
+
+    def click(self, x, y):
+        self.execute("input-send-event", events=[
+            {"type":"abs","data":{"axis":axis,"value":round(pos*32767/size)}}
+            for axis,pos,size in zip("xy",(x,y),self.image.size)])
+        time.sleep(.3)
+        for down in (True,False):
+            self.execute("input-send-event", events=[{"type":"btn","data":{"button":"left","down":down}}])
+            time.sleep(.15)
+
+
+@contextmanager
+def boot(disk, dest, iso=None, firmware=None):
+    with tempfile.TemporaryDirectory() as temp:
+        address = str(Path(temp)/"qmp")
+        args = ["qemu-system-x86_64", "-accel", "kvm" if os.access("/dev/kvm",os.W_OK) else "tcg",
+                "-cpu","host" if os.access("/dev/kvm",os.W_OK) else "max","-m","2048","-smp","2","-display","none","-nic","none",
+                "-usb","-device","usb-tablet","-qmp",f"unix:{address},server=on,wait=off",
+                "-drive",f"file={disk},format=qcow2,if=ide","-serial",f"file:{dest}/{disk.stem}-{'live' if iso else 'disk'}.log"]
+        if iso:
+            args.extend(["-cdrom",str(iso),"-boot","d"])
+        if firmware:
+            args.extend(["-drive",f"if=pflash,format=raw,readonly=on,file={firmware}","-snapshot"])
+        print("Starting", args, flush=True)
+        with subprocess.Popen(args) as proc, socket.socket(socket.AF_UNIX) as sock:
+            try:
+                sock.settimeout(30)
+                for _ in range(100):
+                    if proc.poll() is not None:
+                        raise RuntimeError("VM exited before QMP startup")
+                    try:
+                        sock.connect(address)
+                        break
+                    except (FileNotFoundError, ConnectionRefusedError):
+                        time.sleep(.1)
+                yield Monitor(sock,dest)
+            finally:
+                proc.terminate()
+                proc.wait(timeout=20)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("iso", type=Path)
+    parser.add_argument("qcow2", type=Path)
+    parser.add_argument("--output", type=Path, default=Path("boot-results"))
+    opts = parser.parse_args()
+    dest = opts.output.resolve()
+    dest.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["qemu-img","check",opts.qcow2],check=True)
+    with tempfile.TemporaryDirectory() as temp:
+        disk = Path(temp)/"blank.qcow2"
+        subprocess.run(["qemu-img","create","-f","qcow2",disk,"8G"],check=True)
+        with boot(disk,dest,iso=opts.iso) as vm:
+            vm.wait("live","temporary session")
+            vm.click(*button(vm.image))
+            vm.wait("installer","system memory")
+            vm.click(*button(vm.image))
+            vm.wait("guided","guided")
+            vm.click(*button(vm.image))
+            vm.wait("review","understand")
+            word = next(w for w in vm.words if "understand" in w["text"].lower())
+            vm.click(int(word["left"])//2+10, int(word["top"])//2+5)
+            vm.click(*button(vm.image))
+            vm.wait("confirm","confirm disk write")
+            vm.click(*button(vm.image,danger=True))
+            vm.wait("installed","installed successfully",360)
+        subprocess.run(["qemu-img","check",disk],check=True)
+        with boot(disk,dest) as vm:
+            vm.wait("disk-only","setup works")
+    with boot(opts.qcow2,dest,firmware="/usr/share/OVMF/OVMF_CODE_4M.fd") as vm:
+        vm.wait("uefi","setup works")
+
+
+if __name__ == "__main__":
+    main()
