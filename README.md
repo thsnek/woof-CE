@@ -1,281 +1,117 @@
-# woof - the Puppy builder
+<p align="center">
+  <img src="velqi/assets/icons/app-velqi.svg" width="104" alt="" />
+</p>
 
-Currently supported:
+<h1 align="center">Velqi OS</h1>
 
-| Distro        | Version       | Architecture | Status   |
-| ------------- | ------------- | -------------| -------- |
-| Slackware     | 15.0          | x86_64, x86  | [![slackware-s15pup](https://github.com/puppylinux-woof-CE/woof-CE/actions/workflows/slackware-s15pup.yml/badge.svg)](https://github.com/puppylinux-woof-CE/woof-CE/actions/workflows/slackware-s15pup.yml) |
-| Ubuntu        | 24.04         | x86_64       | [![ubuntu-noble64](https://github.com/puppylinux-woof-CE/woof-CE/actions/workflows/ubuntu-noble64.yml/badge.svg)](https://github.com/puppylinux-woof-CE/woof-CE/actions/workflows/ubuntu-noble64.yml) |
-| Debian        | 12            | x86_64, x86  | [![debian-bookworm](https://github.com/puppylinux-woof-CE/woof-CE/actions/workflows/debian-bookworm.yml/badge.svg)](https://github.com/puppylinux-woof-CE/woof-CE/actions/workflows/debian-bookworm.yml) |
-| Devuan        | 5.0           | x86_64       | [![devuan-daedalus64](https://github.com/puppylinux-woof-CE/woof-CE/actions/workflows/devuan-daedalus64.yml/badge.svg)](https://github.com/puppylinux-woof-CE/woof-CE/actions/workflows/devuan-daedalus64.yml) |
-| Void          | -             | x86_64, x86  | [![void-voidpup](https://github.com/puppylinux-woof-CE/woof-CE/actions/workflows/void-voidpup.yml/badge.svg)](https://github.com/puppylinux-woof-CE/woof-CE/actions/workflows/void-voidpup.yml) |
-<!--- | Debian        | Unstable      | x86_64       | [![debian-sid64](https://github.com/puppylinux-woof-CE/woof-CE/actions/workflows/debian-sid64.yml/badge.svg)](https://github.com/puppylinux-woof-CE/woof-CE/actions/workflows/debian-sid64.yml) | --->
-<!--- | Debian        | Testing       | x86_64       | [![debian-trixie](https://github.com/puppylinux-woof-CE/woof-CE/actions/workflows/debian-trixie.yml/badge.svg)](https://github.com/puppylinux-woof-CE/woof-CE/actions/workflows/debian-trixie.yml) | --->
+<p align="center">
+  A lightweight Linux distribution with a native C++ and Qt desktop.<br />
+  <strong>Pre-alpha</strong> &nbsp; · &nbsp; 32-bit x86 &nbsp; · &nbsp; Based on Puppy Linux
+</p>
 
-(Other build configurations might work but they are not built periodically)
+<p align="center">
+  <a href="https://velqios.dev/"><strong>Website</strong></a> &nbsp; · &nbsp;
+  <a href="https://github.com/thsnek/woof-CE/releases">Releases</a> &nbsp; · &nbsp;
+  <a href="#try-it-in-qemu">Run in QEMU</a> &nbsp; · &nbsp;
+  <a href="#build-from-source">Build from source</a> &nbsp; · &nbsp;
+  <a href="https://discord.gg/msG5EsXRFa">Discord</a>
+</p>
 
-# Building a Puppy: using GitHub Actions
+[![Velqi OS in dark mode with the application launcher open above the shelf](.github/readme/launcher.webp)](.github/readme/launcher.webp)
 
-Puppy can be built directly on GitHub, saving the hassle of preparing a suitable build environment on a fast machine with adequate storage.
+Velqi OS is a bootable fork of Puppy Linux for PCs and virtual machines. The desktop, shelf, launcher and Quick Settings share a single process. Open Files, take notes or use the terminal, then switch themes and match the desktop colors to your wallpaper.
 
-0. Fork woof-CE.
+**Pre-alpha status** · The current build has no bundled browser. Network settings show connection details and can renew an IP address, but Wi-Fi selection and Bluetooth pairing are still missing. The desktop and apps will change before release.
 
-1. Clone your fork.
+## Current build
 
-2. Modify woof-CE, commit your changes and push them.
+| Component | Pre-alpha build |
+| :--- | :--- |
+| Architecture | x86 / i686 (32-bit) |
+| Kernel | Linux 6.18.71 |
+| Base | Puppy Linux / BookwormPup32 |
+| Live ISO | 122 MB · Boot a live session |
+| QCOW2 | 242 MB · Keep files and settings on a 4 GiB virtual disk |
 
-3. [Trigger a woof-CE run on GitHub Actions](https://github.com/puppylinux-woof-CE/woof-CE/wiki/Building-a-Puppy-on-GitHub).
+Image sizes refer to this build and may change. Check [Releases](https://github.com/thsnek/woof-CE/releases) for published images and their SHA-256 checksums.
 
-4. Download your Puppy from the newly published release.
+<details>
+<summary><strong>See light mode and wallpaper settings</strong></summary>
 
-5. Test your Puppy and open a pull request to woof-CE, if you want your changes to be officially incorporated into woof-CE.
+[![Appearance settings showing the light theme, wallpaper colors and six wallpapers](.github/readme/settings.webp)](.github/readme/settings.webp)
 
-# Contributing to woof-CE: using the GitHub web editor
+</details>
 
-See [woof-CE Contributor 101](https://github.com/puppylinux-woof-CE/woof-CE/wiki/woof-CE-Contributor-101).
+## Try it in QEMU
 
-# Directory Structure
+Install QEMU with `qemu-system-i386` on your host. Clone this repository to get the launcher, then put your image in `out/` or substitute its path below.
 
-Woof-CE has five directories:
+```sh
+git clone --branch testing https://github.com/thsnek/woof-CE.git
+cd woof-CE
+mkdir -p out
+```
 
-- woof-arch   : architecture-dependent (x86_64, x86, ARM) files, mostly binary executables.
-- woof-code   : the core of Woof.
-  - 0setup
-  - 1download
-  - 2createpackages
-  - 3builddistro
-  - support            :  various helper scripts used by 0setup, 1download, 2createpackages and 3builddistro.
-  - rootfs-skeleton    :  the Puppy file system skeleton, which includes core scripts like sfs_load and configuration files like /etc/passwd.
-  - rootfs-packages    :  additional Puppy packages, like the network wizard, that can be included in the build.
-  - packages-templates :  recipes used by woof-CE to make compatible-distro packages work under Puppy and reduce their size.
-  - rootfs-petbuilds   :  recipes used by woof-CE to build packages from source.
-- woof-distro : architecture (x86_64, x86, etc.) and distro specific (Debian, Slackware, etc.) configuration files.
-  - `DISTRO_SPECS`          : metadata like the name and version number of the built Puppy distro.
-  - `DISTRO_PKGS_SPECS-*`   : the list of prebuilt (compat distro or PET) packages to include in the build.
-  - `DISTRO_COMPAT_REPOS-*` : the list of compat distro repos to download packages from.
-  - `DISTRO_PET_REPOS-*`    : the list of PET package repos to download packages from.
-  - `_00build.conf`         : additional settings like the default theme, custom commands to run at the end of the build and a list of packages to build from source during the build.
-  - `_00build_2.conf`       : overrides settings defined in `_00build.conf`.
-- kernel-kit  : scripts to download, patch, configure and build the kernel.
-  - `configs_*`          : kernel .config files.
-  - `debian-diffconfigs` : .config file fragments for use with ./scripts/kconfig/merge_config.sh, which can be used to build a Puppy-compatible kernel from the Debian kernel source.
-  - `build.conf`         : a configuration file that specifies the kernel .config file to use and determines whether or not aufs is included in the build.
-  - `build.sh`           : builds the kernel based on the configuration defined in build.conf.
-- initrd-progs: scripts and files to generate the initial ramdisk
+**Live session** · Boot the ISO to explore the desktop.
 
-# Preparation
+```sh
+./scripts/run-qemu.sh --iso out/velqi-0.1.0-x86.iso
+```
 
-1. Suitable build environment
-  - Linux partition
-  - At least 6-10GBs of space
+**Persistent session** · Boot the virtual disk to keep your work between sessions.
 
-2. Host operating system
-  - A recent Woof-CE puppy with the devx (compilers, headers and other development tools) installed. Otherwise use [run_woof](https://github.com/puppylinux-woof-CE/run_woof).
-  
-3. A `woof-out_*` working directory
+```sh
+./scripts/run-qemu.sh --qcow2 out/velqi-0.1.0-x86.qcow2
+```
 
-The `merge2out` script merges woof-CE's core from `woof-code`, prebuilt binaries from `woof-arch` and configuration files from `woof-distro/$arch/$distro/$version` to into a directory named `woof-out_*` where you can run woof-CE. You then `cd` into `woof-out_*` and run the build scripts.
+The [launcher](scripts/run-qemu.sh) defaults to **2 virtual CPUs, 1 GiB of RAM and standard VGA**. These are starting settings. A minimum RAM requirement has yet to be verified. Host audio output is disabled by default.
 
-The great thing about this merge operation is that you can choose exactly what you want to go into woof-out. You can choose the host system that you are building on (usually x86_64), the target (exs: x86_64 x86, ARM), the compatible-distro (ex: slackware), and the compat-distro version (ex: 15.0). So, you create woof-out without any confusing inappropriate content.
+The ISO boots independently of any particular emulator. We tested it with Vectras VM on Android. For physical PCs, check hardware support first, as the [kernel packaging script](scripts/fetch-velqi-kernel.sh) leaves out some hardware drivers.
 
-So, to get going with woof-CE, open a terminal and do this:
+## Editions and architecture roadmap
 
-    ./merge2out
-    cd ../woof-out_*
+| Edition | How it runs | Status |
+| :--- | :--- | :--- |
+| **Velqi OS** | Bootable Linux distribution for PCs and virtual machines | Pre-alpha |
+| **Velqi Desktop** | Native Android desktop through Termux:X11 | Coming soon |
+| **Velqi Web** | The full OS in a browser through emulation | Planned |
 
-# Building a Puppy: building the kernel
+The first release targets **x86 / i686 (32-bit)**. Separate **x86_64 / AMD64** and **ARM64 / AArch64** builds are planned.
 
-This is an optional step that can be skipped if you wish to use a prebuilt kernel in your woof-CE build.
+## Build from source
 
-Open a terminal in the `woof-out_*` directory.
+### Desktop and apps
 
-0. Switch to the kernel-kit directory
+For desktop development, use a Linux host with a C++17 compiler, CMake, Ninja, pkg-config, Qt 5 development libraries (including SVG and X11 Extras), and the X11 and Xext development headers.
 
-       cd kernel-kit
+```sh
+cmake -S velqi -B build-velqi -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-velqi
+```
 
-1. Modify build.conf or replace it with one of `*-build.conf`
+### Bootable images
 
-2. Run kernel-kit
+Use a disposable Ubuntu 24.04 build VM. The [full build script](scripts/build-velqi.sh) runs with root privileges and changes system shell links. Follow the dependency setup in the [build workflow](.github/workflows/velqi-build.yml), then run from the repository root.
 
-       ./build.sh
+```sh
+./scripts/build-velqi.sh
+```
 
-The output should be available in `kernel-kit/output` and 3builddistro can use it instead of downloading a prebuilt kernel.
+The build writes the ISO, QCOW2 and checksum files to `out/`. See the [architecture guide](AGENTS.md) for the boot sequence, performance modes and A/B update design.
 
-# Building a Puppy: using the commandline scripts
+## Where to contribute
 
-Open a terminal in the `woof-out_*` directory.
+| Area | Source |
+| :--- | :--- |
+| Shell, lock screen and session | [velqi/desktop](velqi/desktop/) |
+| Native applications | [velqi/apps](velqi/apps/) |
+| Shared widgets, icons and theme logic | [velqi/libs/velqi](velqi/libs/velqi/) |
+| Wallpapers and artwork | [velqi/assets](velqi/assets/) |
+| Package management and system updates | [velqi/tools](velqi/tools/) |
+| Distribution profile | [woof-distro/x86/debian/velqi](woof-distro/x86/debian/velqi/) |
 
-0. Download package database files
+When [reporting a bug](https://github.com/thsnek/woof-CE/issues), include the build version, image type, hardware or VM settings, and steps to reproduce it.
 
-       ./0setup
+---
 
-OPTIONAL: Tweak package selection. You can edit the variable PKGS_SPECS_TABLE in file `DISTRO_PKGS_SPECS-*` and the variable PETBUILDS in file `_00build.conf` to choose the packages that you want in your build.
-
-1. Download packages
-
-       ./1download
-
-About 500MB drive space is required, but this may vary enormously depending on the package selection.
-
-2. Build the cut-down generic Puppy-packages
-
-       ./2createpackages
-
-3. Build Puppy live-CD
-
-       ./3builddistro
-
-This gets built in a directory named `sandbox3` and as well as the live-CD ISO file you will also find the individual built files and the `devx` file.
-
-# Branding and Artwork
-
-The human-readable distro name (DISTRO_NAME), version (DISTRO_VERSION) and file name prefix (DISTRO_FILE_PREFIX) are specified in `DISTRO_SPECS`.
-
-3builddistro takes the distro logo that appears in documentation and first-run dialogs from `woof-code/rootfs-skeleton/usr/share/doc/puplogos`. It looks for `${DISTRO_FILE_PREFIX}.svg` or `${DISTRO_BINARY_COMPAT}.svg`, then falls back to a generic Puppy logo.
-
-There are two ways to specify the artwork (window manager theme, GTK+ theme, icon theme, wallpaper and cursor theme) to use by default, both via `_00build.conf`:
-
-1. Using pTheme: choose one of the global themes under `/usr/share/ptheme/globals`.
-
-       PTHEME="Original Pup"
-
-2. Using `support/choose_themes`: specify default themes individually.
-
-       THEME_WALLPAPER="Blue.svg"
-       THEME_GTK2="Flat-grey-rounded"
-       THEME_JWM="Flat-grey"
-       THEME_JWM_BUTTONS="Buntu"
-       THEME_GTK_ICONS="Puppy Standard"
-       THEME_DESK_ICONS="StandardSvg"
-       THEME_MOUSE="DMZ-Black"
-
-See `support/choose_themes` for a list of theme directories.
-
-Themes are not downloaded automatically by woof-CE and must be added to the build as binary packages or built from source during the build.
-
-# Adding Binary Packages
-
-The list of binary packages to include in the distro is specified in `DISTRO_PKGS_SPECS-*`. See `woof-code/README.pkgs_specs` for more details.
-
-# Building Packages from Source
-
-woof-CE implements a "petbuilds" mechanism in `woof-code/support/petbuilds.sh`. It builds packages from source inside a chroot environment of the built Puppy distro (with its `devx`), so the built packages are reproducible, guaranteed to be compatible with the built Puppy and customizable.
-
-This mechanism is useful when:
-
-1. A package must be customized to work in Puppy: for example, some applications refuse to run as root.
-
-2. A package is not available in the compat distro repos: for example, many Puppy tools rely on gtkdialog, but it's a Puppy-specific tool not available in other distros.
-
-3. An application is available in the compat distro repos, but it's too old for use in Puppy: for example, some Puppy JWM themes won't work if JWM is too old.
-
-4. An application is available in the compat distro repos, but the compat distro enables optional features that add unwanted dependencies, making the compat distro package bigger and heavier than a much smaller but slightly less full-featured package built from source.
-
-5. Maintaining a .pet package repository containing prebuilt packages is not an option.
-
-To build a package from source during 3builddistro and include it in the build:
-
-1. Add a directory for your package under `woof-code/rootfs-petbuilds`.
-
-2. Add a `petbuild` file under the directory: this is a shell script that defines two functions, `download()` and `build()`. The former downloads files needed to build the package, like a source code tarball. The latter builds the package and installs it to /.
-
-3. If needed, add extra sources files that cannot be downloaded, like Puppy-specific patches.
-
-4. If needed, add extra files and directories that will be included in the package, like configuration files.
-
-5. Add a `pet.specs` file under the directory: this file is needed so PPM recognizes this package as a pre-installed one.
-
-6. Add a `sha256.sum` file under the directory: this file specifies the SHA256 checksum of all files downloaded by `download()`. If this file is missing, no verification of downloaded files is performed and this can lead to broken packages. Files not listed in `sha256.sum` are not verified.
-
-For example, if the `download()` function of the busybox package downloads files named `busybox-1.35.0.tar.bz2` and `busybox-guess_fstype.patch`, the `sha256.sum` file for busybox can be generated using:
-
-       cd woof-code/rootfs-petbuilds/busybox
-       . ./petbuild
-       download
-       sha256sum busybox-1.35.0.tar.bz2 busybox-guess_fstype.patch > sha256.sum
-
-7. If needed, add a `pinstall.sh` post-installation script.
-
-8. Add the package name to PETBUILDS, under `_00build.conf`.
-
-# TECHNICAL NOTES
-
-## History
-
-Woof-CE (woof-Community Edition) is  a fork of Barry Kauler's woof2 fossil repository of Nov 11, 2013 commit f6332edbc4a75c262a8fec6e7d39229b0acf32cd.
-
-## packages-templates directory
-
-any directory in the template, the files in the target pkg will be cut down to the same selection (even if empty dir). Exception, file named `PLUSEXTRAFILES` then target will have all files from deb.
-
-- 0-size file, means get file of same name from deb (even if in different dir) to target.
-- Non-zero file, means copy this file from template to target.
-- Template files with `-FULL` suffix, rename target file also (exs: in coreutils, util-linux).
-  
-Any dir in template with `PKGVERSION` in name, substitute actual pkg version number in target dir. Except for /dev, /var, all dirs in target are deleted to only those in template, except if file `PLUSEXTRADIRS` is found in template.
-  
-As a last resort, if target pkg is wrong, a file `FIXUPHACK` is a script that can be at top dir in template. It executes in target, with current-dir set to where `FIXUPHACK` is located. (ex: perl_tiny). Ran into problem slackware post-install scripts messing things up. See near bottom of '2createpackages' how damage is limited. Also `DISABLE_POST_INSTALL_SCRIPT=yes` in `FIXUPHACK` to disable entirely.
-  
-If a dir in template has files in it then target is cut down (unless `PLUSEXTRAFILES` present), however there are some exceptions (such as .so regular files).
-
-## Packages-puppy-*
-
-Notice that there are `Packages-puppy-noarch-official`, also `Packages-puppy-common-official`
-
-The single-digit `-2-`, `-3-`, `-4-`, `-5-` files reside on ibiblio.org also. These files list the complete contents of each repository.
-
-## Puppy filenames
-
-The main Puppy files are:
-
-    vmlinuz, initrd.gz, puppy.sfs, zdrv.sfs, fdrv.sfs, adrv.sfs, ydrv.sfs
-
-Versioning is put into the last two, for example:
-
-    vmlinuz, initrd.gz, puppy_slacko_7.0.0, zdrv_slacko_7.0.0.sfs fdrv_slacko_7.0.0.sfs, adrv_slacko_7.0.0.sfs, ydrv_slacko_7.0.0.sfs
-
-...those last two names are intended to be unique for that build of Puppy, so they can be found at bootup.
-
-## DISTRO_SPECS file
-
-The filenames are stored in the built Puppy, in /etc/DISTRO_SPECS.
-For example:
-
-    DISTRO_PUPPYSFS='puppy_slacko_7.0.0.sfs'
-    DISTRO_ZDRVSFS='zdrv_slacko_7.0.0.sfs'
-    DISTRO_FDRVSFS='fdrv_slacko_7.0.0.sfs'
-    DISTRO_ADRVSFS='adrv_slacko_7.0.0.sfs'
-    DISTRO_YDRVSFS='ydrv_slacko_7.0.0.sfs'
-
-So, any script that wants to know what the names are can read these variables.
-
-Woof 3builddistro also copies DISTRO_SPECS into the initrd.gz, so that the `init` script can see what files to search for.
-
-However, in a running Puppy, you can find out the filenames in the way that scripts have done before, by reading `PUPSFS` and `ZDRV` variables in /etc/rc.d/PUPSTATE.
-
-In fact, to clarify the difference between these two sets of variables,
-I have put this comment into /etc/DISTRO_SPECS:
-
-    #Note, the .sfs files below are what the `init` script in initrd.gz searches for,
-    #for the partition, path and actual files loaded, see `PUPSFS` and `ZDRV` in /etc/rc.d/PUPSTATE
-
-# kernel
-
-Woof-CE, a fork of woof2 can build the same as woof2 however a new feature has been added. It now has the ability to build a distro with out modules in the initrd.gz, a feature which had been pioneered by Fatdog  developers kirk and jamesbond. This has a number of advantages over the  legacy kernel builds.
-1. No messy copying kernel modules from the initial ram disk to the root system.
-2. Ease of changing kernels.
-
-It's named 'huge' type kernel, for want of a better term. The rationale for this is that Slackware developers name their default kernel `huge-$some_suffix`. The reason is that the vmlinuz kernel image contains all the necessary filesystem and hardware drivers to get the system to boot and hand over to the real running system. Once that occurs, kernel modules are loaded to bring up the rest of the hardware and extra filesystems if necessary.
-
-"kernel-kit", part of woof-CE, has the ability to produce one of these 'huge' style kernel packages. Please read the relevant  README and the comments in "build.conf" inside the kernel-kit directory.
-
-If you have built a "huge" style kernel with kernel-kit then place the package in the "huge_kernel" directory at the root of your woof installation. If not, one will be downloaded for you after you invoke 3builddistro from the CLI. You do get a choice of which version you want. Be sure you choose the correct architecture. All 32 bit builds are suffixed with either  i486, i686 or x86. All 64 bit builds are suffixed x86_64. At the end you will end up with an ISO image, devx and checksums as usual.
-
-When running locally it is best to manually download the kernel you want to use and place it in the huge_kernel directory.
-Also make sure:
-#KERNEL_TARBALL_URL=
-is commented out in _00build.conf
-
-Regards,
-Barry Kauler
-puppylinux.com
+Built on [Puppy Linux](https://puppylinux-woof-ce.github.io/) and [Woof-CE](https://github.com/puppylinux-woof-CE/woof-CE). See the [original Woof-CE guide](WOOF-CE.md) and [repository license](LICENSE).
