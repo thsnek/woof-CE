@@ -1,0 +1,427 @@
+#!/bin/sh
+# velqi-netmgr — Native Velqi OS network manager (Wi-Fi, Ethernet, DHCP/Static, DNS, Proxy, VPN, Diagnostics)
+set -u
+
+CONF_DIR="/etc/velqi/network"
+WPA_CONF="/etc/velqi/wpa_supplicant.conf"
+DNS_CONF="$CONF_DIR/dns.conf"
+PROXY_CONF="$CONF_DIR/proxy.conf"
+PROXY_PROFILE="/etc/profile.d/velqi-proxy.sh"
+
+mkdir -p "$CONF_DIR" 2>/dev/null || true
+
+notify_user() {
+    command -v velqi-notify >/dev/null 2>&1 && velqi-notify --app "Network" --icon "network" "$1" "$2" >/dev/null 2>&1 || true
+}
+
+json_esc() {
+    printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g; s/	/ /g' | tr -d '\r\n'
+}
+
+find_wifi_iface() {
+    for d in /sys/class/net/*/wireless; do
+        [ -d "$d" ] || continue
+        basename "$(dirname "$d")"
+        return 0
+    done
+    return 1
+}
+
+find_eth_ifaces() {
+    for d in /sys/class/net/*; do
+        [ -d "$d" ] || continue
+        iface="$(basename "$d")"
+        [ "$iface" = "lo" ] && continue
+        [ -d "$d/wireless" ] && continue
+        case "$iface" in tun*|tap*|wg*|ppp*|docker*|veth*|virbr*) continue ;; esac
+        echo "$iface"
+    done
+}
+
+find_vpn_ifaces() {
+    for d in /sys/class/net/*; do
+        [ -d "$d" ] || continue
+        iface="$(basename "$d")"
+        case "$iface" in tun*|wg*|ppp*) echo "$iface" ;; esac
+    done
+}
+
+wifi_current_ssid() {
+    iface="$1"
+    if command -v iw >/dev/null 2>&1; then
+        iw dev "$iface" link 2>/dev/null | awk '/^\tSSID:/ {sub(/^\tSSID: /, ""); print; exit}'
+    elif command -v iwgetid >/dev/null 2>&1; then
+        iwgetid -r "$iface" 2>/dev/null || true
+    fi
+}
+
+cmd_status_json() {
+    wifi_if="$(find_wifi_iface 2>/dev/null || true)"
+    gw="$(ip route show default 2>/dev/null | awk '/default/ {print $3; exit}')"
+    dns_list="$(awk '/^nameserver/ {print $2}' /etc/resolv.conf 2>/dev/null | paste -sd, -)"
+    http_proxy_val=""
+    https_proxy_val=""
+    no_proxy_val=""
+    if [ -f "$PROXY_CONF" ]; then
+        # shellcheck disable=SC1090
+        . "$PROXY_CONF" 2>/dev/null || true
+        http_proxy_val="${HTTP_PROXY:-}"
+        https_proxy_val="${HTTPS_PROXY:-}"
+        no_proxy_val="${NO_PROXY:-}"
+    fi
+
+    printf '{"wifi_iface":"%s","gateway":"%s","dns":"%s","http_proxy":"%s","https_proxy":"%s","no_proxy":"%s","interfaces":[' \
+        "$(json_esc "$wifi_if")" "$(json_esc "$gw")" "$(json_esc "$dns_list")" \
+        "$(json_esc "$http_proxy_val")" "$(json_esc "$https_proxy_val")" "$(json_esc "$no_proxy_val")"
+
+    first=1
+    for d in /sys/class/net/*; do
+        [ -d "$d" ] || continue
+        iface="$(basename "$d")"
+        [ "$iface" = "lo" ] && continue
+        kind="ethernet"
+        [ -d "$d/wireless" ] && kind="wifi"
+        case "$iface" in tun*|wg*|ppp*) kind="vpn" ;; esac
+        state="$(cat "$d/operstate" 2>/dev/null || echo unknown)"
+        mac="$(cat "$d/address" 2>/dev/null || echo "")"
+        ip4="$(ip -4 -o addr show dev "$iface" 2>/dev/null | awk '{print $4; exit}')"
+        ssid=""
+        [ "$kind" = "wifi" ] && ssid="$(wifi_current_ssid "$iface")"
+        mode="dhcp"
+        [ -f "$CONF_DIR/iface-${iface}.conf" ] && mode="$(awk -F= '/^MODE=/{print $2; exit}' "$CONF_DIR/iface-${iface}.conf")"
+        [ "$first" -eq 0 ] && printf ','
+        first=0
+        printf '{"name":"%s","type":"%s","state":"%s","mac":"%s","ip4":"%s","ssid":"%s","mode":"%s"}' \
+            "$(json_esc "$iface")" "$(json_esc "$kind")" "$(json_esc "$state")" \
+            "$(json_esc "$mac")" "$(json_esc "$ip4")" "$(json_esc "$ssid")" "$(json_esc "$mode")"
+    done
+    printf '],"vpns":['
+    vfirst=1
+    for v in $(find_vpn_ifaces); do
+        vip="$(ip -4 -o addr show dev "$v" 2>/dev/null | awk '{print $4; exit}')"
+        [ "$vfirst" -eq 0 ] && printf ','
+        vfirst=0
+        printf '{"name":"%s","ip4":"%s"}' "$(json_esc "$v")" "$(json_esc "$vip")"
+    done
+    printf ']}\n'
+}
+
+cmd_wifi_scan() {
+    iface="${1:-$(find_wifi_iface 2>/dev/null || true)}"
+    if [ -z "$iface" ]; then
+        printf '[]\n'
+        return 0
+    fi
+    ip link set "$iface" up 2>/dev/null || true
+    if ! command -v iw >/dev/null 2>&1; then
+        printf '[]\n'
+        return 0
+    fi
+    saved_ssids=""
+    if [ -f "$WPA_CONF" ]; then
+        saved_ssids="$(awk -F'"' '/ssid=/ {print $2}' "$WPA_CONF" 2>/dev/null || true)"
+    fi
+    iw dev "$iface" scan 2>/dev/null | awk -v saved="$saved_ssids" '
+        BEGIN {
+            n = split(saved, sa, "\n");
+            for (i = 1; i <= n; i++) if (sa[i] != "") is_saved[sa[i]] = 1;
+            print "[";
+            first = 1;
+        }
+        function emit() {
+            if (ssid == "" || seen[ssid]) return;
+            seen[ssid] = 1;
+            gsub(/\\/, "\\\\", ssid);
+            gsub(/"/, "\\\"", ssid);
+            if (!first) printf ",";
+            first = 0;
+            pct = int((sig + 100) * 2);
+            if (pct < 0) pct = 0;
+            if (pct > 100) pct = 100;
+            printf "{\"ssid\":\"%s\",\"signal\":%d,\"security\":\"%s\",\"saved\":%s}",
+                ssid, pct, sec, (is_saved[ssid] ? "true" : "false");
+        }
+        /^BSS / { emit(); ssid=""; sig=-90; sec="Open"; next; }
+        /^\tsignal:/ { sig = $2 + 0; next; }
+        /^\tSSID:/ { sub(/^\tSSID: /, ""); ssid = $0; next; }
+        /RSN:|WPA:/ { sec = "WPA2/WPA3"; next; }
+        /WEP/ { if (sec == "Open") sec = "WEP"; next; }
+        END { emit(); print "\n]"; }
+    '
+}
+
+cmd_wifi_saved() {
+    if [ ! -f "$WPA_CONF" ]; then
+        return 0
+    fi
+    awk -F'"' '/ssid=/ {print $2}' "$WPA_CONF" 2>/dev/null | sort -u
+}
+
+cmd_wifi_connect() {
+    ssid="${1:-}"
+    pass="${2:-}"
+    iface="${3:-$(find_wifi_iface 2>/dev/null || true)}"
+    if [ -z "$iface" ]; then
+        echo "No Wi-Fi adapter detected." >&2
+        return 1
+    fi
+    if [ -z "$ssid" ]; then
+        echo "SSID is required." >&2
+        return 1
+    fi
+    mkdir -p "$(dirname "$WPA_CONF")"
+    if [ ! -f "$WPA_CONF" ]; then
+        printf 'ctrl_interface=/run/wpa_supplicant\nupdate_config=1\n\n' > "$WPA_CONF"
+        chmod 600 "$WPA_CONF"
+    fi
+
+    # Remove existing block for this SSID if re-adding
+    cmd_wifi_forget "$ssid" >/dev/null 2>&1 || true
+
+    if [ -n "$pass" ]; then
+        if command -v wpa_passphrase >/dev/null 2>&1; then
+            wpa_passphrase "$ssid" "$pass" | grep -v '#psk=' >> "$WPA_CONF"
+        else
+            printf 'network={\n\tssid="%s"\n\tpsk="%s"\n}\n' "$ssid" "$pass" >> "$WPA_CONF"
+        fi
+    else
+        printf 'network={\n\tssid="%s"\n\tkey_mgmt=NONE\n}\n' "$ssid" >> "$WPA_CONF"
+    fi
+    chmod 600 "$WPA_CONF"
+
+    ip link set "$iface" up 2>/dev/null || true
+    killall wpa_supplicant 2>/dev/null || true
+    sleep 0.2
+    if ! command -v wpa_supplicant >/dev/null 2>&1; then
+        echo "wpa_supplicant is not installed." >&2
+        return 1
+    fi
+    wpa_supplicant -B -i "$iface" -c "$WPA_CONF" >/dev/null 2>&1
+    sleep 2
+    if command -v dhcpcd >/dev/null 2>&1; then
+        dhcpcd -k "$iface" >/dev/null 2>&1 || true
+        dhcpcd -q -t 15 "$iface" >/dev/null 2>&1 || true
+    elif command -v udhcpc >/dev/null 2>&1; then
+        udhcpc -i "$iface" -n -q >/dev/null 2>&1 || true
+    fi
+    apply_dns_override
+    ip4="$(ip -4 -o addr show dev "$iface" 2>/dev/null | awk '{print $4; exit}')"
+    if [ -n "$ip4" ]; then
+        notify_user "Wi-Fi Connected" "Connected to $ssid ($ip4)"
+        echo "Connected to $ssid ($ip4)"
+        return 0
+    else
+        echo "Associated with $ssid, waiting for IP address." >&2
+        return 1
+    fi
+}
+
+cmd_wifi_forget() {
+    ssid="${1:-}"
+    [ -f "$WPA_CONF" ] || return 0
+    [ -n "$ssid" ] || return 1
+    tmp="$(mktemp)"
+    awk -v target="$ssid" '
+        /^network=\{/ { in_blk=1; buf=$0 "\n"; match_target=0; next }
+        in_blk {
+            buf = buf $0 "\n"
+            if (index($0, "ssid=\"" target "\"") > 0) match_target=1
+            if (/^\}/) {
+                if (!match_target) printf "%s", buf
+                in_blk=0; buf=""
+            }
+            next
+        }
+        { print }
+    ' "$WPA_CONF" > "$tmp"
+    mv "$tmp" "$WPA_CONF"
+    chmod 600 "$WPA_CONF"
+}
+
+cmd_wifi_disconnect() {
+    iface="${1:-$(find_wifi_iface 2>/dev/null || true)}"
+    [ -n "$iface" ] || return 0
+    killall wpa_supplicant 2>/dev/null || true
+    dhcpcd -k "$iface" >/dev/null 2>&1 || true
+    ip addr flush dev "$iface" 2>/dev/null || true
+    notify_user "Wi-Fi Disconnected" "Disconnected $iface"
+}
+
+apply_dns_override() {
+    [ -f "$DNS_CONF" ] || return 0
+    dns1=""; dns2=""
+    # shellcheck disable=SC1090
+    . "$DNS_CONF" 2>/dev/null || true
+    if [ -n "${DNS1:-}" ]; then
+        {
+            echo "# Managed by velqi-netmgr"
+            echo "nameserver $DNS1"
+            [ -n "${DNS2:-}" ] && echo "nameserver $DNS2"
+        } > /etc/resolv.conf
+    fi
+}
+
+cmd_eth_dhcp() {
+    iface="${1:-}"
+    if [ -z "$iface" ]; then
+        iface="$(find_eth_ifaces | head -n 1)"
+    fi
+    [ -n "$iface" ] || { echo "No Ethernet interface found." >&2; return 1; }
+    printf 'MODE=dhcp\n' > "$CONF_DIR/iface-${iface}.conf"
+    ip link set "$iface" up 2>/dev/null || true
+    ip addr flush dev "$iface" 2>/dev/null || true
+    if command -v dhcpcd >/dev/null 2>&1; then
+        dhcpcd -k "$iface" >/dev/null 2>&1 || true
+        dhcpcd -q -t 12 "$iface" >/dev/null 2>&1 || true
+    elif command -v udhcpc >/dev/null 2>&1; then
+        udhcpc -i "$iface" -n -q >/dev/null 2>&1 || true
+    fi
+    apply_dns_override
+    ip4="$(ip -4 -o addr show dev "$iface" 2>/dev/null | awk '{print $4; exit}')"
+    notify_user "Ethernet Connected" "$iface configured via DHCP (${ip4:-pending})"
+    echo "DHCP configured on $iface (${ip4:-pending})"
+}
+
+cmd_eth_static() {
+    iface="${1:-}"
+    cidr="${2:-}"
+    gw="${3:-}"
+    dns="${4:-}"
+    [ -n "$iface" ] && [ -n "$cidr" ] || { echo "Usage: eth-static <iface> <ip/prefix> [gateway] [dns]" >&2; return 1; }
+    {
+        echo "MODE=static"
+        echo "CIDR=$cidr"
+        echo "GATEWAY=$gw"
+        echo "DNS=$dns"
+    } > "$CONF_DIR/iface-${iface}.conf"
+
+    dhcpcd -k "$iface" >/dev/null 2>&1 || true
+    ip link set "$iface" up 2>/dev/null || return 1
+    ip addr flush dev "$iface" 2>/dev/null || true
+    ip addr add "$cidr" dev "$iface" || return 1
+    if [ -n "$gw" ]; then
+        ip route replace default via "$gw" dev "$iface" 2>/dev/null || true
+    fi
+    if [ -n "$dns" ]; then
+        cmd_set_dns "$dns" ""
+    fi
+    notify_user "Static IP Applied" "$iface set to $cidr"
+    echo "Static IP $cidr applied to $iface"
+}
+
+cmd_set_dns() {
+    d1="${1:-}"
+    d2="${2:-}"
+    if [ -z "$d1" ]; then
+        rm -f "$DNS_CONF"
+        echo "Cleared custom DNS override (DHCP DNS active)."
+        return 0
+    fi
+    {
+        echo "DNS1=$d1"
+        echo "DNS2=$d2"
+    } > "$DNS_CONF"
+    apply_dns_override
+    echo "DNS set to $d1 ${d2:+$d2}"
+}
+
+cmd_set_proxy() {
+    hp="${1:-}"
+    hsp="${2:-}"
+    np="${3:-localhost,127.0.0.1}"
+    if [ -z "$hp" ] && [ -z "$hsp" ]; then
+        rm -f "$PROXY_CONF" "$PROXY_PROFILE"
+        echo "System proxy cleared."
+        return 0
+    fi
+    {
+        printf 'HTTP_PROXY="%s"\n' "$hp"
+        printf 'HTTPS_PROXY="%s"\n' "$hsp"
+        printf 'NO_PROXY="%s"\n' "$np"
+    } > "$PROXY_CONF"
+    {
+        echo "# Velqi OS system proxy configuration"
+        [ -n "$hp" ] && printf 'export http_proxy="%s" HTTP_PROXY="%s"\n' "$hp" "$hp"
+        [ -n "$hsp" ] && printf 'export https_proxy="%s" HTTPS_PROXY="%s"\n' "$hsp" "$hsp"
+        [ -n "$np" ] && printf 'export no_proxy="%s" NO_PROXY="%s"\n' "$np" "$np"
+    } > "$PROXY_PROFILE"
+    chmod 644 "$PROXY_PROFILE"
+    echo "System proxy saved."
+}
+
+cmd_diagnostics() {
+    echo "=== Interfaces ==="
+    ip -brief addr 2>/dev/null || true
+    echo ""
+    echo "=== Default Route ==="
+    ip route show default 2>/dev/null || echo "No default route"
+    echo ""
+    echo "=== DNS Resolvers ==="
+    grep -E '^nameserver' /etc/resolv.conf 2>/dev/null || echo "No nameservers configured"
+    echo ""
+    gw="$(ip route show default 2>/dev/null | awk '/default/ {print $3; exit}')"
+    if [ -n "$gw" ]; then
+        echo "=== Gateway Ping ($gw) ==="
+        ping -c 2 -W 2 "$gw" 2>&1 || true
+    fi
+    echo ""
+    echo "=== DNS Lookup Test (deb.debian.org) ==="
+    if command -v getent >/dev/null 2>&1; then
+        getent hosts deb.debian.org 2>&1 || echo "DNS lookup failed"
+    else
+        nslookup deb.debian.org 2>&1 || echo "DNS lookup unavailable"
+    fi
+    echo ""
+    echo "=== External Reachability (1.1.1.1) ==="
+    ping -c 2 -W 2 1.1.1.1 2>&1 || true
+}
+
+cmd_autoconnect() {
+    # Bring up Ethernet interfaces according to saved config (or DHCP default)
+    for iface in $(find_eth_ifaces); do
+        cfg="$CONF_DIR/iface-${iface}.conf"
+        if [ -f "$cfg" ]; then
+            MODE=""; CIDR=""; GATEWAY=""; DNS=""
+            # shellcheck disable=SC1090
+            . "$cfg" 2>/dev/null || true
+            if [ "$MODE" = "static" ] && [ -n "$CIDR" ]; then
+                cmd_eth_static "$iface" "$CIDR" "$GATEWAY" "$DNS" >/dev/null 2>&1 || true
+                continue
+            fi
+        fi
+        ip link set "$iface" up 2>/dev/null || true
+        if command -v dhcpcd >/dev/null 2>&1; then
+            dhcpcd -b -q "$iface" >/dev/null 2>&1 || true
+        fi
+    done
+
+    # Auto-connect saved Wi-Fi if adapter and wpa_supplicant.conf exist
+    wif="$(find_wifi_iface 2>/dev/null || true)"
+    if [ -n "$wif" ] && [ -f "$WPA_CONF" ] && command -v wpa_supplicant >/dev/null 2>&1; then
+        ip link set "$wif" up 2>/dev/null || true
+        wpa_supplicant -B -i "$wif" -c "$WPA_CONF" >/dev/null 2>&1 || true
+        if command -v dhcpcd >/dev/null 2>&1; then
+            dhcpcd -b -q "$wif" >/dev/null 2>&1 || true
+        fi
+    fi
+    apply_dns_override
+}
+
+case "${1:-status-json}" in
+    status-json)    cmd_status_json ;;
+    wifi-scan)      shift; cmd_wifi_scan "$@" ;;
+    wifi-saved)     cmd_wifi_saved ;;
+    wifi-connect)   shift; cmd_wifi_connect "$@" ;;
+    wifi-forget)    shift; cmd_wifi_forget "$@" ;;
+    wifi-disconnect)shift; cmd_wifi_disconnect "$@" ;;
+    eth-dhcp)       shift; cmd_eth_dhcp "$@" ;;
+    eth-static)     shift; cmd_eth_static "$@" ;;
+    set-dns)        shift; cmd_set_dns "$@" ;;
+    set-proxy)      shift; cmd_set_proxy "$@" ;;
+    diagnostics)    cmd_diagnostics ;;
+    autoconnect)    cmd_autoconnect ;;
+    *)
+        echo "Usage: velqi-netmgr {status-json|wifi-scan|wifi-saved|wifi-connect|wifi-forget|wifi-disconnect|eth-dhcp|eth-static|set-dns|set-proxy|diagnostics|autoconnect}" >&2
+        exit 1
+        ;;
+esac

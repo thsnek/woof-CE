@@ -1,0 +1,5 @@
+::sysinit:/etc/rc.d/rc.sysinit
+tty1::respawn:/bin/login -f root
+tty2::respawn:/sbin/getty 38400 tty2
+ttyS0::askfirst:/bin/sh
+::ctrlaltdel:/sbin/reboot

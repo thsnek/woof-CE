@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480" width="640" height="480">
+  <rect width="640" height="480" fill="#141518"/>
+  <g transform="translate(272, 162) scale(2)">
+    <path d="M31.6 9 L41.2 9 L30.6 31.4 L23.4 27.6 Z" fill="#6F9E82"/>
+    <path d="M6.8 9 L16.6 9 L26.0 39 L17.8 39 Z" fill="#E6E8EC"/>
+  </g>
+  <text x="320" y="302" text-anchor="middle" font-family="Inter, DejaVu Sans, sans-serif" font-size="24" font-weight="600" letter-spacing="1.2" fill="#ECEEF2">Velqi OS</text>
+  <text x="320" y="330" text-anchor="middle" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8C919D">0.1.0</text>
+</svg>

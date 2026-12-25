@@ -1,0 +1,48 @@
+#!/bin/sh
+# velqi-deferred-init: Non-essential background services deferred until AFTER desktop becomes interactive.
+# Triggered immediately by velqi-shell on first paint (or via 3s fallback on console-only boots).
+
+[ -f /run/velqi-deferred-started ] && exit 0
+mkdir -p /run
+touch /run/velqi-deferred-started
+
+UP="$(awk '{print $1}' /proc/uptime 2>/dev/null || echo 0)"
+echo "deferred_init_start $UP" >> /tmp/velqi-boot-profile.log 2>/dev/null || true
+
+(
+  # 1. Start lightweight DHCP networking
+  [ -x /etc/init.d/velqi-net ] && /etc/init.d/velqi-net start >/dev/null 2>&1
+
+  # 2. Trigger remaining non-critical hardware (sound, USB peripherals, misc)
+  if command -v udevadm >/dev/null 2>&1; then
+    udevadm trigger --type=devices --action=add --subsystem-match=sound --subsystem-match=usb --subsystem-match=net 2>/dev/null || true
+  fi
+
+  # 3. Load secondary VirtIO helpers (memory ballooning & entropy RNG) if in VM
+  modprobe -q virtio_balloon 2>/dev/null || true
+  modprobe -q virtio-rng 2>/dev/null || true
+  modprobe -q snd-intel8x0 2>/dev/null || true
+  modprobe -q snd-hda-intel 2>/dev/null || true
+
+  # 4. Initialize ALSA mixer to sensible unmuted defaults once sound device settles
+  if command -v amixer >/dev/null 2>&1; then
+    for ctrl in Master PCM Speaker Headphone; do
+      amixer -q sset "$ctrl" 80% unmute 2>/dev/null || true
+    done
+  fi
+
+  # 5. Refresh Velqi Store symlinks if persistent apps exist
+  if [ -x /usr/bin/velqi-pkg ]; then
+    /usr/bin/velqi-pkg sync-links >/dev/null 2>&1 || true
+  fi
+
+  # 6. Confirm A/B boot health if running from persistent QCOW2 slot
+  if [ -x /usr/bin/velqi-sysupdate ]; then
+    /usr/bin/velqi-sysupdate mark-good >/dev/null 2>&1 || true
+  fi
+
+  UP2="$(awk '{print $1}' /proc/uptime 2>/dev/null || echo 0)"
+  echo "deferred_init_done $UP2" >> /tmp/velqi-boot-profile.log 2>/dev/null || true
+) >/dev/null 2>&1 &
+
+exit 0

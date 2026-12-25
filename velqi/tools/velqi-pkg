@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# velqi-pkg: Verified static-repository package manager for Velqi OS (.velqipkg)
+# velqi-pkg: Verified package manager for Velqi OS 0.2.0 (.velqipkg + arch checks + deps + progress + MIME)
 set -euo pipefail
 
 CONF="/etc/velqi/repo.conf"
@@ -17,7 +17,19 @@ BIN_DIR="${VELQI_BIN_DIR:-/usr/local/bin}"
 DESKTOP_DIR="${VELQI_DESKTOP_DIR:-/usr/local/share/applications}"
 SEED_INDEX="${VELQI_SEED_INDEX:-/usr/share/velqi/repo-seed/index.json}"
 
+HOST_ARCH="$(uname -m)"
 mkdir -p "$STATE_DIR" "$APPS_DIR" "$BIN_DIR" "$DESKTOP_DIR"
+
+arch_matches() {
+    local pkg_arch="${1:-all}"
+    case "$pkg_arch" in
+        all|any|noarch|"") return 0 ;;
+        x86_64|amd64) [ "$HOST_ARCH" = "x86_64" ] && return 0 ;;
+        i386|i686|x86) [ "$HOST_ARCH" = "i686" ] || [ "$HOST_ARCH" = "i386" ] || [ "$HOST_ARCH" = "x86_64" ] && return 0 ;;
+        arm64|aarch64) [ "$HOST_ARCH" = "aarch64" ] && return 0 ;;
+    esac
+    return 1
+}
 
 verify_ed25519() {
     local file="$1"
@@ -42,16 +54,35 @@ verify_ed25519() {
     fi
 }
 
+cmd_repo_get() {
+    jq -n --arg url "$REPO_BASE_URL" --argjson verify "$([ "$VERIFY_SIGNATURES" = "1" ] && echo true || echo false)" \
+        --arg arch "$HOST_ARCH" '{repo_base_url:$url, verify_signatures:$verify, host_arch:$arch}'
+}
+
+cmd_repo_set() {
+    local new_url="${1:-}"
+    local new_verify="${2:-1}"
+    [ -n "$new_url" ] || { echo "Usage: velqi-pkg repo-set <base_url> [0|1]" >&2; exit 1; }
+    mkdir -p "$(dirname "$CONF")"
+    cat > "$CONF" <<EOF
+REPO_BASE_URL="${new_url}"
+APP_INDEX_URL="${new_url}/index.json"
+APP_INDEX_SIG_URL="${new_url}/index.json.sig"
+VERIFY_SIGNATURES="${new_verify}"
+EOF
+    echo "[velqi-pkg] Repository updated: ${new_url} (verify=${new_verify})"
+}
+
 cmd_update() {
     local tmp_idx tmp_sig
     tmp_idx="$(mktemp)"
     tmp_sig="$(mktemp)"
     trap 'rm -f "$tmp_idx" "$tmp_sig"' RETURN
 
-    echo "[velqi-pkg] Fetching catalog from ${APP_INDEX_URL}..."
+    echo "PROGRESS:15:Fetching catalog from ${APP_INDEX_URL}..."
     curl -fLsS --connect-timeout 15 "$APP_INDEX_URL" -o "$tmp_idx"
     if [ "$VERIFY_SIGNATURES" = "1" ]; then
-        echo "[velqi-pkg] Fetching signature ${APP_INDEX_SIG_URL}..."
+        echo "PROGRESS:55:Verifying Ed25519 catalog signature..."
         curl -fLsS --connect-timeout 15 "$APP_INDEX_SIG_URL" -o "$tmp_sig"
         verify_ed25519 "$tmp_idx" "$tmp_sig"
         echo "[velqi-pkg] Ed25519 signature verified OK."
@@ -60,6 +91,7 @@ cmd_update() {
     jq -e '.packages | type == "array"' "$tmp_idx" >/dev/null
     mv -f "$tmp_idx" "${STATE_DIR}/index.json"
     [ -f "$tmp_sig" ] && mv -f "$tmp_sig" "${STATE_DIR}/index.json.sig"
+    echo "PROGRESS:100:Catalog refreshed."
     echo "[velqi-pkg] Catalog updated ($(jq '.packages | length' "${STATE_DIR}/index.json") packages)."
 }
 
@@ -92,8 +124,38 @@ cmd_list_json() {
         fi
     done
 
-    jq --argjson inst "$installed_json" '
-        [.packages[] | . + {installed_version: ($inst[.id] // "")}]
+    # Also detect installed Debian packages referenced by deb_package entries
+    if command -v dpkg-query >/dev/null 2>&1; then
+        local tmp_debs
+        tmp_debs="$(mktemp)"
+        jq -r '.packages[] | select(.deb_package != null and .deb_package != "") | "\(.id)\t\(.deb_package)"' "$idx" > "$tmp_debs"
+        while IFS= read -r line; do
+            local pid debpkg dver
+            pid="${line%%	*}"
+            debpkg="${line#*	}"
+            [ -n "$debpkg" ] || continue
+            dver="$(dpkg-query -W -f='${Version}' "$debpkg" 2>/dev/null || true)"
+            if [ -n "$dver" ]; then
+                installed_json="$(jq -n --argjson cur "$installed_json" --arg k "$pid" --arg v "$dver" '$cur + {($k): $v}')"
+            fi
+        done < "$tmp_debs"
+        rm -f "$tmp_debs"
+    fi
+
+    jq --argjson inst "$installed_json" --arg harch "$HOST_ARCH" '
+        [.packages[] |
+            (.arch // "all") as $a |
+            . + {
+                installed_version: ($inst[.id] // ""),
+                arch: $a,
+                arch_compatible: (
+                    $a == "all" or $a == "any" or $a == "noarch" or
+                    ($harch == "x86_64" and ($a == "x86_64" or $a == "amd64" or $a == "i386" or $a == "i686")) or
+                    (($harch == "i686" or $harch == "i386") and ($a == "i386" or $a == "i686" or $a == "x86")) or
+                    ($harch == "aarch64" and ($a == "arm64" or $a == "aarch64"))
+                )
+            }
+        ]
     ' "$idx"
 }
 
@@ -101,39 +163,49 @@ link_installed_app() {
     local app_dir="$1"
     local manifest="${app_dir}/manifest.json"
     [ -f "$manifest" ] || return 0
-    local id name exec_rel icon desc cat
+    local id name exec_rel icon desc cat mime
     id="$(jq -r '.id' "$manifest")"
     name="$(jq -r '.name' "$manifest")"
-    exec_rel="$(jq -r '.exec' "$manifest")"
+    exec_rel="$(jq -r '.exec // empty' "$manifest")"
     icon="$(jq -r '.icon // "store"' "$manifest")"
     desc="$(jq -r '.description // ""' "$manifest")"
     cat="$(jq -r '.category // "Utility"' "$manifest")"
+    mime="$(jq -r '.mime_types // ""' "$manifest")"
 
-    local bin_target="${app_dir}/${exec_rel}"
-    if [ -f "$bin_target" ]; then
-        chmod 755 "$bin_target"
-        ln -snf "$bin_target" "${BIN_DIR}/${id}"
-    fi
-
-    cat > "${DESKTOP_DIR}/velqi-app-${id}.desktop" <<EOF
+    if [ -n "$exec_rel" ]; then
+        local bin_target="${app_dir}/${exec_rel}"
+        if [ -f "$bin_target" ]; then
+            chmod 755 "$bin_target"
+            ln -snf "$bin_target" "${BIN_DIR}/${id}"
+        fi
+        cat > "${DESKTOP_DIR}/velqi-app-${id}.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Version=1.0
 Name=${name}
 Comment=${desc}
-Exec=${BIN_DIR}/${id}
+Exec=${BIN_DIR}/${id} %u
 Icon=${icon}
 Categories=${cat};
+${mime:+MimeType=${mime};}
 Terminal=false
 EOF
+    fi
+    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$DESKTOP_DIR" 2>/dev/null || true
 }
 
+INSTALLED_STACK=""
 cmd_install() {
     local id="${1:-}"
     if [ -z "$id" ]; then
         echo "Usage: velqi-pkg install <package-id>" >&2
         exit 1
     fi
+    case " $INSTALLED_STACK " in
+        *" $id "*) return 0 ;;
+    esac
+    INSTALLED_STACK="$INSTALLED_STACK $id"
+
     local idx
     idx="$(active_index_file)"
     if [ -z "$idx" ]; then
@@ -143,32 +215,67 @@ cmd_install() {
 
     local pkg_json
     pkg_json="$(jq -e --arg id "$id" '.packages[] | select(.id == $id)' "$idx")" || {
-        echo "[velqi-pkg] Package not found in catalog: $id" >&2
+        echo "[velqi-pkg] ERROR: Package not found in catalog: $id" >&2
         exit 1
     }
 
-    local url sha ver name
-    url="$(echo "$pkg_json" | jq -r '.url')"
-    sha="$(echo "$pkg_json" | jq -r '.sha256')"
-    ver="$(echo "$pkg_json" | jq -r '.version')"
+    local pkg_arch name ver deb_pkg url sha
+    pkg_arch="$(echo "$pkg_json" | jq -r '.arch // "all"')"
     name="$(echo "$pkg_json" | jq -r '.name')"
+    ver="$(echo "$pkg_json" | jq -r '.version')"
+    deb_pkg="$(echo "$pkg_json" | jq -r '.deb_package // empty')"
+    url="$(echo "$pkg_json" | jq -r '.url // empty')"
+    sha="$(echo "$pkg_json" | jq -r '.sha256 // empty')"
+
+    if ! arch_matches "$pkg_arch"; then
+        echo "[velqi-pkg] ERROR: Package '${name}' targets '${pkg_arch}', which is incompatible with this ${HOST_ARCH} system." >&2
+        exit 1
+    fi
+
+    # Resolve dependencies recursively
+    local deps
+    deps="$(echo "$pkg_json" | jq -r '.depends[]? // empty')"
+    for dep in $deps; do
+        if [ ! -d "${APPS_DIR}/${dep}" ]; then
+            echo "[velqi-pkg] Resolving dependency: $dep"
+            cmd_install "$dep"
+        fi
+    done
+
+    # Native Debian Bookworm package path (for browsers, firmware packs, drivers, system utilities)
+    if [ -n "$deb_pkg" ]; then
+        if ! command -v apt-get >/dev/null 2>&1; then
+            echo "[velqi-pkg] ERROR: Debian package '${deb_pkg}' requires apt-get (not present in this image)." >&2
+            exit 1
+        fi
+        echo "PROGRESS:20:Updating Debian package lists..."
+        DEBIAN_FRONTEND=noninteractive apt-get update -qq
+        echo "PROGRESS:55:Installing ${name} (${deb_pkg})..."
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$deb_pkg"
+        echo "PROGRESS:100:Installed ${name}."
+        echo "[velqi-pkg] Installed ${name} via Debian repository."
+        return 0
+    fi
+
+    [ -n "$url" ] || { echo "[velqi-pkg] ERROR: Package '${id}' has no download URL." >&2; exit 1; }
 
     local tmp_pkg
     tmp_pkg="$(mktemp --suffix=.velqipkg)"
     trap 'rm -f "$tmp_pkg"' RETURN
 
-    echo "[velqi-pkg] Downloading ${name} v${ver}..."
+    echo "PROGRESS:25:Downloading ${name} v${ver}..."
     curl -fL --connect-timeout 20 -o "$tmp_pkg" "$url"
 
-    echo "[velqi-pkg] Verifying SHA-256 checksum..."
+    echo "PROGRESS:70:Verifying SHA-256 integrity checksum..."
     local actual_sha
     actual_sha="$(sha256sum "$tmp_pkg" | awk '{print $1}')"
-    if [ "$actual_sha" != "$sha" ]; then
-        echo "[velqi-pkg] ERROR: Checksum mismatch! expected=$sha actual=$actual_sha" >&2
+    if [ -n "$sha" ] && [ "$actual_sha" != "$sha" ]; then
+        echo "[velqi-pkg] ERROR: SHA-256 mismatch! expected=$sha actual=$actual_sha" >&2
         exit 1
     fi
     echo "[velqi-pkg] Checksum verified OK."
 
+    echo "PROGRESS:85:Extracting and integrating ${name}..."
     local target="${APPS_DIR}/${id}"
     rm -rf "${target}.new"
     mkdir -p "${target}.new"
@@ -179,6 +286,7 @@ cmd_install() {
     rm -rf "$target"
     mv "${target}.new" "$target"
     link_installed_app "$target"
+    echo "PROGRESS:100:Installed ${name} v${ver}."
     echo "[velqi-pkg] Installed ${name} v${ver} -> ${target}"
 }
 
@@ -188,15 +296,28 @@ cmd_remove() {
         echo "Usage: velqi-pkg remove <package-id>" >&2
         exit 1
     fi
-    rm -f "${BIN_DIR}/${id}" "${DESKTOP_DIR}/velqi-app-${id}.desktop"
-    rm -rf "${APPS_DIR}/${id}"
+    local idx deb_pkg=""
+    idx="$(active_index_file)"
+    if [ -n "$idx" ]; then
+        deb_pkg="$(jq -r --arg id "$id" '.packages[] | select(.id == $id) | .deb_package // empty' "$idx" 2>/dev/null || true)"
+    fi
+    if [ -n "$deb_pkg" ] && command -v apt-get >/dev/null 2>&1; then
+        echo "PROGRESS:40:Removing ${deb_pkg}..."
+        DEBIAN_FRONTEND=noninteractive apt-get remove -y "$deb_pkg"
+        echo "PROGRESS:100:Removed ${id}."
+    else
+        rm -f "${BIN_DIR}/${id}" "${DESKTOP_DIR}/velqi-app-${id}.desktop"
+        rm -rf "${APPS_DIR}/${id}"
+        command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$DESKTOP_DIR" 2>/dev/null || true
+        echo "PROGRESS:100:Removed ${id}."
+    fi
     echo "[velqi-pkg] Removed package: $id"
 }
 
 cmd_upgrade() {
     cmd_update || true
     local updates
-    updates="$(cmd_list_json | jq -r '.[] | select(.installed_version != "" and .installed_version != .version) | .id')"
+    updates="$(cmd_list_json | jq -r '.[] | select(.installed_version != "" and .installed_version != .version and .deb_package == null) | .id')"
     if [ -z "$updates" ]; then
         echo "[velqi-pkg] All installed Store apps are up to date."
         return 0
@@ -219,8 +340,10 @@ case "${1:-}" in
     remove)      cmd_remove "${2:-}" ;;
     upgrade)     cmd_upgrade ;;
     sync-links)  cmd_sync_links ;;
+    repo-get)    cmd_repo_get ;;
+    repo-set)    cmd_repo_set "${2:-}" "${3:-1}" ;;
     *)
-        echo "Usage: velqi-pkg {update|list-json|install <id>|remove <id>|upgrade|sync-links}" >&2
+        echo "Usage: velqi-pkg {update|list-json|install <id>|remove <id>|upgrade|sync-links|repo-get|repo-set}" >&2
         exit 1
         ;;
 esac

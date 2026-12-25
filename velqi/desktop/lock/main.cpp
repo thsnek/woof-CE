@@ -137,23 +137,26 @@ public:
 
         root->addStretch(3);
 
-        // Calm bottom row
+        // Calm bottom row with single unified Power menu button
         auto *bottom = new QHBoxLayout();
         bottom->setSpacing(8);
-        auto *ver = new QLabel(QStringLiteral("Velqi OS"), this);
+        auto *ver = new QLabel(QStringLiteral("Velqi OS 0.2.0"), this);
         ver->setFont(t.font(Velqi::TypeRole::LabelMedium));
         ver->setStyleSheet(QStringLiteral("color: rgba(244,245,247,0.65); background: transparent;"));
 
-        auto *rebootBtn = new Velqi::Button(QStringLiteral("Restart"), Velqi::Button::Tonal, this);
-        rebootBtn->setIconName(QStringLiteral("reboot"), 15);
-        auto *powerBtn = new Velqi::Button(QStringLiteral("Shut down"), Velqi::Button::Danger, this);
+        auto *powerBtn = new Velqi::Button(QStringLiteral("Power"), Velqi::Button::Tonal, this);
         powerBtn->setIconName(QStringLiteral("power"), 15);
-        connect(rebootBtn, &QAbstractButton::clicked, this, []() { QProcess::startDetached(QStringLiteral("/sbin/reboot"), {}); });
-        connect(powerBtn, &QAbstractButton::clicked, this, []() { QProcess::startDetached(QStringLiteral("/sbin/poweroff"), {}); });
+        connect(powerBtn, &QAbstractButton::clicked, this, [this]() {
+            Velqi::PowerMenuDialog dlg(this);
+            if (dlg.exec() == QDialog::Accepted) {
+                const auto act = dlg.selectedAction();
+                if (act != Velqi::PowerMenuDialog::Lock && act != Velqi::PowerMenuDialog::Cancel)
+                    Velqi::PowerMenuDialog::executeAction(act);
+            }
+        });
 
         bottom->addWidget(ver);
         bottom->addStretch(1);
-        bottom->addWidget(rebootBtn);
         bottom->addWidget(powerBtn);
         root->addLayout(bottom);
 

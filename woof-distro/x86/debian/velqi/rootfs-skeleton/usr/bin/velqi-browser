@@ -1,0 +1,25 @@
+#!/bin/sh
+# Velqi OS 0.2.0 default web browser launcher
+export MOZ_ENABLE_WAYLAND=0
+export MOZ_USE_XINPUT2=1
+export GTK_THEME=Adwaita:dark
+
+# Prefer configured default browser if set
+DEF_CONF="$HOME/.config/velqi/defaults.conf"
+if [ -f "$DEF_CONF" ]; then
+    BIN="$(awk -F= '/^browser=/{print $2; exit}' "$DEF_CONF")"
+    if [ -n "$BIN" ] && command -v "$BIN" >/dev/null 2>&1; then
+        exec "$BIN" "$@"
+    fi
+fi
+
+if command -v firefox-esr >/dev/null 2>&1; then
+    exec firefox-esr "$@"
+elif command -v chromium >/dev/null 2>&1; then
+    exec chromium --no-sandbox "$@"
+elif command -v epiphany >/dev/null 2>&1; then
+    exec epiphany "$@"
+fi
+
+velqi-notify --app "Web Browser" --icon "globe" "No Browser Installed" "Install Firefox ESR or Chromium from Velqi Store." 2>/dev/null || true
+exit 1

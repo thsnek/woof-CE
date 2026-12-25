@@ -1,12 +1,60 @@
 #!/bin/sh
-# Velqi OS Desktop Session Manager (streamlined startup)
+# Velqi OS 0.2.0 Desktop Session Manager
 
-# Seamless compatibility migration from earlier configuration path
+# Compatibility migration from earlier configuration path
 if [ -d "$HOME/.config/orbitos" ] && [ ! -d "$HOME/.config/velqi" ]; then
     cp -a "$HOME/.config/orbitos" "$HOME/.config/velqi" 2>/dev/null || true
 fi
 
-mkdir -p "$HOME/.config/velqi" "$HOME/Documents" "$HOME/Downloads" "$HOME/Pictures" "$HOME/Notes"
+mkdir -p "$HOME/.config/velqi" "$HOME/.config/autostart" "$HOME/Documents" "$HOME/Downloads" "$HOME/Pictures" "$HOME/Notes"
+
+# Load persisted system locale & proxy environment
+[ -f /etc/profile.d/velqi-locale.sh ] && . /etc/profile.d/velqi-locale.sh 2>/dev/null || true
+[ -f /etc/profile.d/velqi-proxy.sh ] && . /etc/profile.d/velqi-proxy.sh 2>/dev/null || true
+
+# Provision initial user if configured during disk installation
+if [ -f /etc/velqi/initial-user.conf ]; then
+    INITIAL_USER=""; INITIAL_PASS=""
+    . /etc/velqi/initial-user.conf 2>/dev/null || true
+    if [ -n "$INITIAL_USER" ] && ! id "$INITIAL_USER" >/dev/null 2>&1; then
+        useradd -m -s /bin/bash "$INITIAL_USER" 2>/dev/null || true
+        if [ -n "$INITIAL_PASS" ]; then
+            printf '%s:%s\n' "$INITIAL_USER" "$INITIAL_PASS" | chpasswd 2>/dev/null || true
+        fi
+    fi
+    rm -f /etc/velqi/initial-user.conf
+fi
+
+# Re-apply persisted X11 display, keyboard/mouse, Xresources, and DPMS power preferences
+[ -f "$HOME/.Xresources" ] && command -v xrdb >/dev/null 2>&1 && xrdb -merge "$HOME/.Xresources" 2>/dev/null || true
+
+if [ -f "$HOME/.config/velqi/display.conf" ] && command -v xrandr >/dev/null 2>&1; then
+    DISP_OUT="$(awk -F= '/^output=/{print $2; exit}' "$HOME/.config/velqi/display.conf")"
+    DISP_MODE="$(awk -F= '/^mode=/{print $2; exit}' "$HOME/.config/velqi/display.conf")"
+    DISP_ROT="$(awk -F= '/^rotation=/{print $2; exit}' "$HOME/.config/velqi/display.conf")"
+    if [ -n "$DISP_OUT" ] && [ -n "$DISP_MODE" ]; then
+        xrandr --output "$DISP_OUT" --mode "$DISP_MODE" --rotate "${DISP_ROT:-normal}" 2>/dev/null || true
+    fi
+fi
+
+if [ -f "$HOME/.config/velqi/input.conf" ]; then
+    KB_LAY="$(awk -F= '/^keyboard_layout=/{print $2; exit}' "$HOME/.config/velqi/input.conf")"
+    REP_DEL="$(awk -F= '/^repeat_delay=/{print $2; exit}' "$HOME/.config/velqi/input.conf")"
+    REP_RAT="$(awk -F= '/^repeat_rate=/{print $2; exit}' "$HOME/.config/velqi/input.conf")"
+    M_SPD="$(awk -F= '/^mouse_speed=/{print $2; exit}' "$HOME/.config/velqi/input.conf")"
+    [ -n "$KB_LAY" ] && command -v setxkbmap >/dev/null 2>&1 && setxkbmap "$KB_LAY" 2>/dev/null || true
+    [ -n "$REP_DEL" ] && [ -n "$REP_RAT" ] && xset r rate "$REP_DEL" "$REP_RAT" 2>/dev/null || true
+    [ -n "$M_SPD" ] && xset m "${M_SPD}/5" 4 2>/dev/null || true
+fi
+
+if [ -f "$HOME/.config/velqi/power.conf" ] && command -v xset >/dev/null 2>&1; then
+    SCR_TO="$(awk -F= '/^screen_timeout_sec=/{print $2; exit}' "$HOME/.config/velqi/power.conf")"
+    if [ "${SCR_TO:-600}" -le 0 ] 2>/dev/null; then
+        xset s off -dpms 2>/dev/null || true
+    else
+        xset s "${SCR_TO:-600}" +dpms dpms "${SCR_TO:-600}" "${SCR_TO:-600}" "${SCR_TO:-600}" 2>/dev/null || true
+    fi
+fi
 
 # Start lightweight EWMH window manager (Openbox) with Velqi OS config
 OB_CFG="/usr/share/velqi/openbox/rc.xml"
@@ -15,7 +63,6 @@ if [ -f "$OB_CFG" ] && command -v openbox >/dev/null 2>&1; then
     WM_PID=$!
 fi
 
-# Brief yield for Openbox to claim EWMH root properties (instead of fixed 0.3s sleep)
 sleep 0.05
 
 # Optional Login Screen (enabled via Settings -> Security -> require_login=true)
@@ -24,10 +71,24 @@ if [ -f "$SESSION_CONF" ] && grep -qi '^require_login=true' "$SESSION_CONF"; the
     /usr/bin/velqi-lock --mode login
 fi
 
-# Start single-process Velqi Shell (wallpaper, shelf, lazy-loaded launcher/quick settings/notifications)
+# Start single-process Velqi Shell
 /usr/bin/velqi-shell &
 SHELL_PID=$!
 
-# Wait on primary session components
+# Launch First-Time Setup Wizard once on newly installed systems
+if [ -f /var/lib/velqi/needs-setup ] && [ ! -f /var/lib/velqi/setup-complete ] && [ ! -f "$HOME/.config/velqi/setup-done" ]; then
+    if command -v velqi-setup >/dev/null 2>&1; then
+        (sleep 0.5 && velqi-setup) &
+    fi
+fi
+
+# Launch user-configured autostart applications
+for df in "$HOME/.config/autostart"/*.desktop; do
+    [ -f "$df" ] || continue
+    grep -qi '^Hidden=true' "$df" && continue
+    CMD="$(awk -F= '/^Exec=/{sub(/^Exec=/, ""); print; exit}' "$df")"
+    [ -n "$CMD" ] && sh -c "$CMD" >/dev/null 2>&1 &
+done
+
 wait "$SHELL_PID"
 [ -n "${WM_PID:-}" ] && kill "$WM_PID" 2>/dev/null || true

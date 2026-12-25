@@ -18,11 +18,15 @@ struct XWindowInfo {
 class X11Helper {
 public:
     static void setDesktopWindow(QWidget *w);
-    static void setDockWindow(QWidget *w, int bottomStrut, int xStart, int xEnd);
+    static void setDockWindow(QWidget *w, int strutSize, int xStart, int xEnd, bool topEdge = false);
     static void subscribeRootWindowEvents();
     static bool isWindowListPropertyEvent(const QByteArray &eventType, void *message);
     static QList<XWindowInfo> listWindows();
     static void activateOrToggleWindow(uint64_t wid, bool currentlyActive);
+    static int desktopCount();
+    static int currentDesktop();
+    static void setDesktopCount(int count);
+    static void setCurrentDesktop(int idx);
 };
 
 } // namespace Velqi

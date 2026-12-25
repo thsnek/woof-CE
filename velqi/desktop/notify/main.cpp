@@ -20,6 +20,8 @@ int main(int argc, char **argv) {
     if (args.contains(QStringLiteral("--toggle-quick")))    return sendSimple(QStringLiteral("toggle_quick"));
     if (args.contains(QStringLiteral("--toggle-notifs")))   return sendSimple(QStringLiteral("toggle_notifs"));
     if (args.contains(QStringLiteral("--reload-theme")))    return sendSimple(QStringLiteral("theme"));
+    if (args.contains(QStringLiteral("--reload-desktop")))  return Velqi::Ipc::notifyDesktopChanged() ? 0 : 1;
+    if (args.contains(QStringLiteral("--power-menu")))      return Velqi::Ipc::requestPowerMenu() ? 0 : 1;
     if (args.contains(QStringLiteral("--lock")))            return Velqi::Ipc::requestLock() ? 0 : 1;
     if (args.contains(QStringLiteral("--apps-changed")))    return Velqi::Ipc::notifyAppsChanged() ? 0 : 1;
 

@@ -27,6 +27,8 @@ struct CachedAtoms {
     Atom utf8String = 0;
     Atom netActiveWindow = 0;
     Atom netClientList = 0;
+    Atom netNumberOfDesktops = 0;
+    Atom netCurrentDesktop = 0;
 
     void init(Display *d) {
         if (dpy == d && dpy != nullptr) return;
@@ -46,6 +48,8 @@ struct CachedAtoms {
         utf8String             = XInternAtom(d, "UTF8_STRING", False);
         netActiveWindow        = XInternAtom(d, "_NET_ACTIVE_WINDOW", False);
         netClientList          = XInternAtom(d, "_NET_CLIENT_LIST", False);
+        netNumberOfDesktops    = XInternAtom(d, "_NET_NUMBER_OF_DESKTOPS", False);
+        netCurrentDesktop      = XInternAtom(d, "_NET_CURRENT_DESKTOP", False);
     }
 };
 
@@ -88,7 +92,9 @@ bool X11Helper::isWindowListPropertyEvent(const QByteArray &eventType, void *mes
         return false;
     const auto &a = atoms(QX11Info::display());
     return (ev->atom == static_cast<uint32_t>(a.netClientList) ||
-            ev->atom == static_cast<uint32_t>(a.netActiveWindow));
+            ev->atom == static_cast<uint32_t>(a.netActiveWindow) ||
+            ev->atom == static_cast<uint32_t>(a.netCurrentDesktop) ||
+            ev->atom == static_cast<uint32_t>(a.netNumberOfDesktops));
 }
 
 void X11Helper::setDesktopWindow(QWidget *w) {
@@ -106,7 +112,7 @@ void X11Helper::setDesktopWindow(QWidget *w) {
     XFlush(dpy);
 }
 
-void X11Helper::setDockWindow(QWidget *w, int bottomStrut, int xStart, int xEnd) {
+void X11Helper::setDockWindow(QWidget *w, int strutSize, int xStart, int xEnd, bool topEdge) {
     if (!w || !QX11Info::isPlatformX11()) return;
     Display *dpy = QX11Info::display();
     const auto &a = atoms(dpy);
@@ -121,13 +127,20 @@ void X11Helper::setDockWindow(QWidget *w, int bottomStrut, int xStart, int xEnd)
                     reinterpret_cast<unsigned char *>(states), 3);
 
     unsigned long strut[12] = {0};
-    strut[3] = static_cast<unsigned long>(bottomStrut);
-    strut[10] = static_cast<unsigned long>(xStart);
-    strut[11] = static_cast<unsigned long>(xEnd);
+    unsigned long simpleStrut[4] = {0, 0, 0, 0};
+    if (topEdge) {
+        strut[2] = static_cast<unsigned long>(strutSize);
+        strut[8] = static_cast<unsigned long>(xStart);
+        strut[9] = static_cast<unsigned long>(xEnd);
+        simpleStrut[2] = static_cast<unsigned long>(strutSize);
+    } else {
+        strut[3] = static_cast<unsigned long>(strutSize);
+        strut[10] = static_cast<unsigned long>(xStart);
+        strut[11] = static_cast<unsigned long>(xEnd);
+        simpleStrut[3] = static_cast<unsigned long>(strutSize);
+    }
     XChangeProperty(dpy, win, a.netWmStrutPartial, XA_CARDINAL, 32, PropModeReplace,
                     reinterpret_cast<unsigned char *>(strut), 12);
-
-    unsigned long simpleStrut[4] = {0, 0, 0, static_cast<unsigned long>(bottomStrut)};
     XChangeProperty(dpy, win, a.netWmStrut, XA_CARDINAL, 32, PropModeReplace,
                     reinterpret_cast<unsigned char *>(simpleStrut), 4);
     XFlush(dpy);
@@ -257,6 +270,63 @@ void X11Helper::activateOrToggleWindow(uint64_t wid, bool currentlyActive) {
         XSendEvent(dpy, root, False, SubstructureNotifyMask | SubstructureRedirectMask, &ev);
         XMapRaised(dpy, target);
     }
+    XFlush(dpy);
+}
+
+static int readRootCardinal(Display *dpy, Atom prop, int fallback) {
+    Atom actualType;
+    int actualFormat;
+    unsigned long nItems = 0, bytesAfter = 0;
+    unsigned char *data = nullptr;
+    int val = fallback;
+    if (XGetWindowProperty(dpy, DefaultRootWindow(dpy), prop, 0, 1, False, XA_CARDINAL,
+                           &actualType, &actualFormat, &nItems, &bytesAfter, &data) == Success && data) {
+        if (nItems >= 1) val = static_cast<int>(*reinterpret_cast<unsigned long *>(data));
+        XFree(data);
+    }
+    return val;
+}
+
+int X11Helper::desktopCount() {
+    if (!QX11Info::isPlatformX11()) return 1;
+    Display *dpy = QX11Info::display();
+    return readRootCardinal(dpy, atoms(dpy).netNumberOfDesktops, 1);
+}
+
+int X11Helper::currentDesktop() {
+    if (!QX11Info::isPlatformX11()) return 0;
+    Display *dpy = QX11Info::display();
+    return readRootCardinal(dpy, atoms(dpy).netCurrentDesktop, 0);
+}
+
+void X11Helper::setDesktopCount(int count) {
+    if (!QX11Info::isPlatformX11()) return;
+    Display *dpy = QX11Info::display();
+    Window root = QX11Info::appRootWindow();
+    XEvent ev;
+    std::memset(&ev, 0, sizeof(ev));
+    ev.xclient.type = ClientMessage;
+    ev.xclient.window = root;
+    ev.xclient.message_type = atoms(dpy).netNumberOfDesktops;
+    ev.xclient.format = 32;
+    ev.xclient.data.l[0] = qBound(1, count, 4);
+    XSendEvent(dpy, root, False, SubstructureNotifyMask | SubstructureRedirectMask, &ev);
+    XFlush(dpy);
+}
+
+void X11Helper::setCurrentDesktop(int idx) {
+    if (!QX11Info::isPlatformX11()) return;
+    Display *dpy = QX11Info::display();
+    Window root = QX11Info::appRootWindow();
+    XEvent ev;
+    std::memset(&ev, 0, sizeof(ev));
+    ev.xclient.type = ClientMessage;
+    ev.xclient.window = root;
+    ev.xclient.message_type = atoms(dpy).netCurrentDesktop;
+    ev.xclient.format = 32;
+    ev.xclient.data.l[0] = qMax(0, idx);
+    ev.xclient.data.l[1] = CurrentTime;
+    XSendEvent(dpy, root, False, SubstructureNotifyMask | SubstructureRedirectMask, &ev);
     XFlush(dpy);
 }
 

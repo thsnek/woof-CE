@@ -5,17 +5,20 @@
 
 #include <QApplication>
 #include <QBitmap>
+#include <QDir>
 #include <QEvent>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QScreen>
+#include <QSettings>
 #include <QTimer>
 
 namespace Velqi {
 
-static constexpr int kCornerRadius = 14;
-static constexpr int kHeaderHeight = 44;
+static constexpr int kCornerRadius = 12;
+static constexpr int kHeaderHeight = 42;
 static constexpr int kResizeMargin = 7;
 
 Window::Window(const QString &title, const QString &appIconKey,
@@ -25,8 +28,14 @@ Window::Window(const QString &title, const QString &appIconKey,
     setMouseTracking(true);
     setWindowTitle(title);
     setWindowIcon(Icon::appIcon(appIconKey, 32));
-    resize(defaultSize);
-    setMinimumSize(380, 280);
+    setMinimumSize(360, 260);
+
+    // Clamp initial size cleanly to available display work area (supports 800x600 & 1024x768)
+    const QRect wa = workAreaRect();
+    const int initW = qMin(defaultSize.width(), qMax(360, wa.width() - 24));
+    const int initH = qMin(defaultSize.height(), qMax(260, wa.height() - 24));
+    resize(initW, initH);
+    move(wa.left() + (wa.width() - initW) / 2, wa.top() + (wa.height() - initH) / 2);
 
     m_maskTimer = new QTimer(this);
     m_maskTimer->setSingleShot(true);
@@ -42,8 +51,8 @@ Window::Window(const QString &title, const QString &appIconKey,
     m_header->setMouseTracking(true);
 
     auto *hlay = new QHBoxLayout(m_header);
-    hlay->setContentsMargins(14, 0, 10, 0);
-    hlay->setSpacing(9);
+    hlay->setContentsMargins(12, 0, 8, 0);
+    hlay->setSpacing(8);
 
     m_iconLabel = new QLabel(m_header);
     m_iconLabel->setFixedSize(20, 20);
@@ -52,11 +61,14 @@ Window::Window(const QString &title, const QString &appIconKey,
 
     m_headerExtra = new QHBoxLayout();
     m_headerExtra->setContentsMargins(0, 0, 0, 0);
-    m_headerExtra->setSpacing(8);
+    m_headerExtra->setSpacing(6);
 
     m_minBtn = new IconButton(QStringLiteral("minimize"), 28, 15, IconButton::Standard, m_header);
+    m_minBtn->setToolTip(QStringLiteral("Minimize"));
     m_maxBtn = new IconButton(QStringLiteral("maximize"), 28, 14, IconButton::Standard, m_header);
+    m_maxBtn->setToolTip(QStringLiteral("Maximize"));
     m_closeBtn = new IconButton(QStringLiteral("close"), 28, 15, IconButton::DangerHover, m_header);
+    m_closeBtn->setToolTip(QStringLiteral("Close"));
 
     connect(m_minBtn, &QAbstractButton::clicked, this, &QWidget::showMinimized);
     connect(m_maxBtn, &QAbstractButton::clicked, this, &Window::toggleMaximize);
@@ -64,7 +76,7 @@ Window::Window(const QString &title, const QString &appIconKey,
 
     hlay->addWidget(m_iconLabel);
     hlay->addWidget(m_titleLabel);
-    hlay->addSpacing(6);
+    hlay->addSpacing(4);
     hlay->addLayout(m_headerExtra, 1);
     hlay->addWidget(m_minBtn);
     hlay->addWidget(m_maxBtn);
@@ -87,6 +99,19 @@ Window::Window(const QString &title, const QString &appIconKey,
     updateRoundedMask();
 }
 
+QRect Window::workAreaRect() const {
+    QScreen *scr = screen() ? screen() : QApplication::primaryScreen();
+    if (!scr) return QRect(0, 0, 1024, 716);
+    QRect avail = scr->availableGeometry();
+    if (avail.height() == scr->geometry().height()) {
+        QSettings ds(QDir::homePath() + QStringLiteral("/.config/velqi/desktop.conf"), QSettings::IniFormat);
+        const bool topShelf = (ds.value(QStringLiteral("shelf_position"), QStringLiteral("bottom")).toString() == QLatin1String("top"));
+        if (topShelf) avail.adjust(0, 50, 0, 0);
+        else avail.adjust(0, 0, 0, -50);
+    }
+    return avail;
+}
+
 void Window::setHeaderTitle(const QString &title) {
     setWindowTitle(title);
     m_titleLabel->setText(title);
@@ -99,6 +124,7 @@ void Window::setHeaderDivider(bool show) { m_showDivider = show; m_divider->setV
 void Window::applyTheme() {
     const auto &p = Theme::instance().palette();
     m_iconLabel->setPixmap(Icon::appPixmap(m_appIconKey, 20));
+    m_titleLabel->setFont(Theme::instance().font(TypeRole::TitleMedium));
     m_titleLabel->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(p.onSurface.name()));
     const QColor hdrBg = m_lowHeader ? p.surfaceContainerLow : p.surface;
     m_header->setStyleSheet(QStringLiteral("QWidget#velqiHeader { background: %1; }").arg(hdrBg.name()));
@@ -108,19 +134,24 @@ void Window::applyTheme() {
     update();
 }
 
-void Window::toggleMaximize() {
-    if (m_maximized) {
-        m_maximized = false;
-        setGeometry(m_normalGeom);
+void Window::applySnap(SnapState state) {
+    if (state == Unsnapped) {
+        if (m_snap != Unsnapped) {
+            m_snap = Unsnapped;
+            if (m_normalGeom.isValid())
+                setGeometry(m_normalGeom);
+        }
     } else {
-        m_normalGeom = geometry();
-        m_maximized = true;
-        QScreen *scr = screen() ? screen() : QApplication::primaryScreen();
-        if (scr) {
-            QRect avail = scr->availableGeometry();
-            if (avail.height() == scr->geometry().height())
-                avail.adjust(0, 0, 0, -52);
-            setGeometry(avail);
+        if (m_snap == Unsnapped)
+            m_normalGeom = geometry();
+        m_snap = state;
+        const QRect wa = workAreaRect();
+        if (state == Maximized) {
+            setGeometry(wa);
+        } else if (state == SnappedLeft) {
+            setGeometry(QRect(wa.left(), wa.top(), wa.width() / 2, wa.height()));
+        } else if (state == SnappedRight) {
+            setGeometry(QRect(wa.left() + wa.width() / 2, wa.top(), wa.width() - wa.width() / 2, wa.height()));
         }
     }
     m_lastMaskSize = QSize();
@@ -128,8 +159,16 @@ void Window::toggleMaximize() {
     update();
 }
 
+void Window::toggleMaximize() {
+    applySnap(m_snap == Maximized ? Unsnapped : Maximized);
+}
+
+void Window::snapLeft() { applySnap(SnappedLeft); }
+void Window::snapRight() { applySnap(SnappedRight); }
+void Window::restoreNormal() { applySnap(Unsnapped); }
+
 void Window::updateRoundedMask() {
-    if (m_maximized) {
+    if (m_snap != Unsnapped) {
         clearMask();
         m_lastMaskSize = QSize();
         return;
@@ -148,7 +187,7 @@ void Window::updateRoundedMask() {
 
 void Window::resizeEvent(QResizeEvent *event) {
     QWidget::resizeEvent(event);
-    if (m_maximized) return;
+    if (m_snap != Unsnapped) return;
     if (Performance::instance().settings().deferWindowMaskOnResize && m_resizeEdges != None) {
         m_maskTimer->start(120);
     } else {
@@ -160,6 +199,8 @@ void Window::changeEvent(QEvent *event) {
     QWidget::changeEvent(event);
     if (event->type() == QEvent::WindowStateChange) {
         onVisibilityChanged(isVisible() && !isMinimized());
+    } else if (event->type() == QEvent::ActivationChange) {
+        update();
     }
 }
 
@@ -173,24 +214,37 @@ void Window::hideEvent(QHideEvent *event) {
     onVisibilityChanged(false);
 }
 
+void Window::keyPressEvent(QKeyEvent *event) {
+    if (event->modifiers() == Qt::MetaModifier) {
+        if (event->key() == Qt::Key_Left)  { snapLeft(); return; }
+        if (event->key() == Qt::Key_Right) { snapRight(); return; }
+        if (event->key() == Qt::Key_Up)    { applySnap(Maximized); return; }
+        if (event->key() == Qt::Key_Down)  { restoreNormal(); return; }
+    } else if (event->modifiers() == Qt::ControlModifier && event->key() == Qt::Key_Q) {
+        close();
+        return;
+    }
+    QWidget::keyPressEvent(event);
+}
+
 void Window::paintEvent(QPaintEvent *) {
     QPainter pt(this);
     pt.setRenderHint(QPainter::Antialiasing, Performance::instance().settings().antialiasing);
     const auto &p = Theme::instance().palette();
 
     pt.fillRect(rect(), p.surface);
-    const int r = m_maximized ? 0 : kCornerRadius;
+    const int r = (m_snap != Unsnapped) ? 0 : kCornerRadius;
     QPainterPath path;
     path.addRoundedRect(QRectF(rect()).adjusted(0.75, 0.75, -0.75, -0.75), r, r);
 
-    QColor rim = p.outlineVariant;
-    rim.setAlpha(155);
+    QColor rim = isActiveWindow() ? p.outline : p.outlineVariant;
+    rim.setAlpha(isActiveWindow() ? 190 : 120);
     pt.setPen(QPen(rim, 1.0));
     pt.drawPath(path);
 }
 
 int Window::detectEdge(const QPoint &pos) const {
-    if (m_maximized) return None;
+    if (m_snap == Maximized) return None;
     int edge = None;
     if (pos.x() <= kResizeMargin) edge |= Left;
     if (pos.x() >= width() - kResizeMargin) edge |= Right;
@@ -212,7 +266,16 @@ void Window::mousePressEvent(QMouseEvent *event) {
 
 void Window::mouseMoveEvent(QMouseEvent *event) {
     if (m_dragging) {
-        if (m_maximized) { toggleMaximize(); m_dragStartGeom = geometry(); }
+        if (m_snap != Unsnapped) {
+            const qreal ratio = width() > 0 ? qreal(event->pos().x()) / width() : 0.5;
+            restoreNormal();
+            const int nx = event->globalPos().x() - int(width() * ratio);
+            const int ny = event->globalPos().y() - kHeaderHeight / 2;
+            move(nx, ny);
+            m_dragStartGlobal = event->globalPos();
+            m_dragStartGeom = geometry();
+            return;
+        }
         move(m_dragStartGeom.topLeft() + (event->globalPos() - m_dragStartGlobal));
         return;
     }
@@ -237,9 +300,17 @@ void Window::mouseMoveEvent(QMouseEvent *event) {
 }
 
 void Window::mouseReleaseEvent(QMouseEvent *event) {
+    const bool wasDragging = m_dragging;
     const bool wasResizing = (m_resizeEdges != None);
     m_dragging = false;
     m_resizeEdges = None;
+    if (wasDragging && m_snap == Unsnapped) {
+        const QRect wa = workAreaRect();
+        const QPoint gp = event->globalPos();
+        if (gp.x() <= wa.left() + 8)       snapLeft();
+        else if (gp.x() >= wa.right() - 8) snapRight();
+        else if (gp.y() <= wa.top() + 6)   applySnap(Maximized);
+    }
     if (wasResizing && m_maskTimer && m_maskTimer->isActive()) {
         m_maskTimer->stop();
         updateRoundedMask();

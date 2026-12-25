@@ -4,20 +4,20 @@
 case "$1" in
   start)
     ip link set lo up 2>/dev/null || ifconfig lo up 2>/dev/null
-    # Bring up any detected Ethernet / VirtIO network interface
-    for iface in /sys/class/net/*; do
-      name="${iface##*/}"
-      [ "$name" = "lo" ] && continue
-      ip link set "$name" up 2>/dev/null || true
-    done
-    if command -v dhcpcd >/dev/null 2>&1; then
-      dhcpcd -b -q 2>/dev/null &
-    elif command -v udhcpc >/dev/null 2>&1; then
+    if command -v velqi-netmgr >/dev/null 2>&1; then
+      velqi-netmgr autoconnect >/dev/null 2>&1 &
+    else
       for iface in /sys/class/net/*; do
         name="${iface##*/}"
         [ "$name" = "lo" ] && continue
-        udhcpc -b -i "$name" -p "/var/run/udhcpc.${name}.pid" >/dev/null 2>&1 &
+        ip link set "$name" up 2>/dev/null || true
       done
+      if command -v dhcpcd >/dev/null 2>&1; then
+        dhcpcd -b -q 2>/dev/null &
+      fi
+    fi
+    if command -v velqi-firewall >/dev/null 2>&1; then
+      velqi-firewall apply >/dev/null 2>&1 || true
     fi
     ;;
   stop)

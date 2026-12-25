@@ -1,12 +1,17 @@
 #include "VelqiWidgets.h"
 #include "VelqiIcon.h"
+#include "VelqiIpc.h"
 #include "VelqiPerformance.h"
 #include "VelqiTheme.h"
 
+#include <QFile>
 #include <QFontMetrics>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QProcess>
+#include <QVBoxLayout>
 #include <cmath>
 
 namespace Velqi {
@@ -646,6 +651,222 @@ void Chip::paintEvent(QPaintEvent *) {
     } else {
         pt.drawText(rect(), Qt::AlignCenter, text());
     }
+}
+
+// ============================================================
+// SectionHeader
+// ============================================================
+SectionHeader::SectionHeader(const QString &title, QWidget *parent) : QWidget(parent) {
+    m_lay = new QHBoxLayout(this);
+    m_lay->setContentsMargins(2, 6, 2, 2);
+    m_lay->setSpacing(8);
+    m_title = new QLabel(title.toUpper(), this);
+    m_title->setFont(Theme::instance().font(TypeRole::LabelMedium));
+    m_lay->addWidget(m_title);
+    m_lay->addStretch(1);
+    connect(&Theme::instance(), &Theme::changed, this, &SectionHeader::applyTheme);
+    applyTheme();
+}
+
+void SectionHeader::setTitle(const QString &title) { m_title->setText(title.toUpper()); }
+
+void SectionHeader::setAction(const QString &label, const std::function<void()> &callback) {
+    if (!m_action) {
+        m_action = new Button(label, Button::Text, this);
+        m_lay->addWidget(m_action);
+    } else {
+        m_action->setText(label);
+        m_action->disconnect(this);
+    }
+    connect(m_action, &QAbstractButton::clicked, this, [callback]() { if (callback) callback(); });
+}
+
+void SectionHeader::applyTheme() {
+    const auto &p = Theme::instance().palette();
+    m_title->setFont(Theme::instance().font(TypeRole::LabelMedium));
+    m_title->setStyleSheet(QStringLiteral("color: %1; background: transparent; letter-spacing: 0.6px;")
+                               .arg(p.onSurfaceVariant.name()));
+}
+
+// ============================================================
+// StatusBadge
+// ============================================================
+StatusBadge::StatusBadge(const QString &text, Tone tone, QWidget *parent)
+    : QLabel(text, parent), m_tone(tone) {
+    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    connect(&Theme::instance(), &Theme::changed, this, &StatusBadge::applyTheme);
+    applyTheme();
+}
+
+void StatusBadge::setTone(Tone tone) { m_tone = tone; applyTheme(); }
+
+void StatusBadge::applyTheme() {
+    const auto &p = Theme::instance().palette();
+    QColor bg = p.surfaceContainerHigh;
+    QColor fg = p.onSurfaceVariant;
+    if (m_tone == Positive) {
+        bg = Theme::blend(p.surfaceContainer, p.success, 0.22);
+        fg = p.success;
+    } else if (m_tone == Warning) {
+        bg = Theme::blend(p.surfaceContainer, p.warning, 0.22);
+        fg = p.warning;
+    } else if (m_tone == Error) {
+        bg = p.errorContainer;
+        fg = p.onErrorContainer;
+    } else if (m_tone == Accent) {
+        bg = p.primaryContainer;
+        fg = p.onPrimaryContainer;
+    }
+    setFont(Theme::instance().font(TypeRole::LabelMedium));
+    setStyleSheet(QStringLiteral(
+        "background: %1; color: %2; border-radius: 6px; padding: 3px 8px;"
+    ).arg(bg.name(), fg.name()));
+}
+
+// ============================================================
+// ConfirmDialog
+// ============================================================
+bool ConfirmDialog::ask(QWidget *parent, const QString &title, const QString &message,
+                        const QString &confirmText, bool destructive) {
+    ConfirmDialog dlg(title, message, confirmText, destructive, parent);
+    return dlg.exec() == QDialog::Accepted;
+}
+
+ConfirmDialog::ConfirmDialog(const QString &title, const QString &message,
+                             const QString &confirmText, bool destructive,
+                             QWidget *parent)
+    : QDialog(parent, Qt::Dialog | Qt::FramelessWindowHint) {
+    setModal(true);
+    setMinimumWidth(380);
+    setMaximumWidth(460);
+
+    const auto &t = Theme::instance();
+    const auto &p = t.palette();
+    auto *lay = new QVBoxLayout(this);
+    lay->setContentsMargins(20, 18, 20, 18);
+    lay->setSpacing(12);
+
+    auto *ttl = new QLabel(title, this);
+    ttl->setFont(t.font(TypeRole::TitleLarge));
+    ttl->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(p.onSurface.name()));
+    ttl->setWordWrap(true);
+
+    auto *msg = new QLabel(message, this);
+    msg->setFont(t.font(TypeRole::BodyMedium));
+    msg->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(p.onSurfaceVariant.name()));
+    msg->setWordWrap(true);
+
+    auto *btns = new QHBoxLayout();
+    btns->setSpacing(8);
+    btns->addStretch(1);
+    auto *cancel = new Button(QStringLiteral("Cancel"), Button::Outlined, this);
+    auto *ok = new Button(confirmText, destructive ? Button::Danger : Button::Filled, this);
+    connect(cancel, &QAbstractButton::clicked, this, &QDialog::reject);
+    connect(ok, &QAbstractButton::clicked, this, &QDialog::accept);
+    btns->addWidget(cancel);
+    btns->addWidget(ok);
+
+    lay->addWidget(ttl);
+    lay->addWidget(msg);
+    lay->addSpacing(4);
+    lay->addLayout(btns);
+}
+
+void ConfirmDialog::paintEvent(QPaintEvent *) {
+    QPainter pt(this);
+    pt.setRenderHint(QPainter::Antialiasing, true);
+    const auto &p = Theme::instance().palette();
+    pt.setBrush(p.surfaceContainer);
+    pt.setPen(QPen(p.outlineVariant, 1.0));
+    pt.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 12.0, 12.0);
+}
+
+// ============================================================
+// PowerMenuDialog (Single Unified Session & Power Menu)
+// ============================================================
+bool PowerMenuDialog::suspendSupported() {
+    QFile f(QStringLiteral("/sys/power/state"));
+    if (!f.open(QIODevice::ReadOnly)) return false;
+    const QString s = QString::fromLatin1(f.readAll());
+    return s.contains(QLatin1String("mem")) || s.contains(QLatin1String("freeze"));
+}
+
+void PowerMenuDialog::executeAction(Action action) {
+    if (action == Lock) {
+        Ipc::requestLock();
+    } else if (action == Logout) {
+        QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"),
+            QStringLiteral("pkill -TERM -x openbox || pkill -TERM -x velqi-session")});
+    } else if (action == Suspend) {
+        QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"),
+            QStringLiteral("velqi-notify --lock; sleep 0.3; echo mem > /sys/power/state")});
+    } else if (action == Reboot) {
+        QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"),
+            QStringLiteral("sync; command -v wmreboot >/dev/null && wmreboot || reboot")});
+    } else if (action == Shutdown) {
+        QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"),
+            QStringLiteral("sync; command -v wmpoweroff >/dev/null && wmpoweroff || poweroff")});
+    }
+}
+
+PowerMenuDialog::PowerMenuDialog(QWidget *parent)
+    : QDialog(parent, Qt::Dialog | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint) {
+    setModal(true);
+    setFixedWidth(340);
+
+    const auto &t = Theme::instance();
+    const auto &p = t.palette();
+    auto *lay = new QVBoxLayout(this);
+    lay->setContentsMargins(16, 16, 16, 16);
+    lay->setSpacing(6);
+
+    auto *hdr = new QHBoxLayout();
+    auto *title = new QLabel(QStringLiteral("Power"), this);
+    title->setFont(t.font(TypeRole::TitleLarge));
+    title->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(p.onSurface.name()));
+    auto *closeBtn = new IconButton(QStringLiteral("close"), 28, 15, IconButton::Standard, this);
+    connect(closeBtn, &QAbstractButton::clicked, this, &QDialog::reject);
+    hdr->addWidget(title);
+    hdr->addStretch(1);
+    hdr->addWidget(closeBtn);
+    lay->addLayout(hdr);
+    lay->addSpacing(4);
+
+    auto addRow = [&](const QString &icon, const QString &label, const QString &sub,
+                      Action act, PreferenceRow::GroupPos pos, bool enabled = true) {
+        auto *row = new PreferenceRow(icon, label, sub, pos, this);
+        row->setClickable(enabled);
+        row->setEnabled(enabled);
+        connect(row, &PreferenceRow::clicked, this, [this, act]() {
+            m_action = act;
+            accept();
+        });
+        lay->addWidget(row);
+    };
+
+    const bool canSuspend = suspendSupported();
+    addRow(QStringLiteral("lock"),   QStringLiteral("Lock Screen"), QStringLiteral("Secure current session"), Lock, PreferenceRow::Top);
+    addRow(QStringLiteral("logout"), QStringLiteral("Log Out"),     QStringLiteral("End current desktop session"), Logout, PreferenceRow::Middle);
+    addRow(QStringLiteral("sleep"),  QStringLiteral("Suspend"),
+           canSuspend ? QStringLiteral("Pause system in low-power RAM state")
+                      : QStringLiteral("Not supported by this firmware/hardware"),
+           Suspend, PreferenceRow::Middle, canSuspend);
+    addRow(QStringLiteral("reboot"), QStringLiteral("Restart"),     QStringLiteral("Reboot Velqi OS"), Reboot, PreferenceRow::Middle);
+    addRow(QStringLiteral("power"),  QStringLiteral("Shut Down"),   QStringLiteral("Power off computer safely"), Shutdown, PreferenceRow::Bottom);
+}
+
+void PowerMenuDialog::paintEvent(QPaintEvent *) {
+    QPainter pt(this);
+    pt.setRenderHint(QPainter::Antialiasing, true);
+    const auto &p = Theme::instance().palette();
+    pt.setBrush(p.surfaceContainer);
+    pt.setPen(QPen(p.outlineVariant, 1.0));
+    pt.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 14.0, 14.0);
+}
+
+void PowerMenuDialog::keyPressEvent(QKeyEvent *event) {
+    if (event->key() == Qt::Key_Escape) { reject(); return; }
+    QDialog::keyPressEvent(event);
 }
 
 } // namespace Velqi

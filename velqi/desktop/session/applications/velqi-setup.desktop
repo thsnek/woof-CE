@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Welcome Setup
+Comment=Configure language, keyboard, account, theme, and performance profile
+Exec=velqi-setup --force
+Icon=setup
+Categories=System;Settings;
+StartupWMClass=velqi-setup

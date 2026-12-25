@@ -124,7 +124,7 @@ public:
 
 signals:
     void appLaunched();
-    void lockRequested();
+    void powerMenuRequested();
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -149,8 +149,8 @@ public:
     void refreshSystemState();
 
 signals:
-    void lockRequested();
-    void openSettingsRequested();
+    void powerMenuRequested();
+    void openSettingsRequested(const QString &page = QString());
     void dndChanged(bool on);
 
 protected:
@@ -168,6 +168,7 @@ private:
     QuickFeatureTile *m_dispTile = nullptr;
     QWidget *m_dispDrawer = nullptr;
     QComboBox *m_resCombo = nullptr;
+    QLabel *m_batLbl = nullptr;
     Slider *m_volSlider = nullptr;
     IconButton *m_muteBtn = nullptr;
     QLabel *m_volPct = nullptr;
@@ -219,6 +220,8 @@ class VelqiShelf : public QWidget {
 public:
     explicit VelqiShelf(QWidget *parent = nullptr);
     void reposition(const QRect &screenGeom);
+    void reloadDesktopConfig();
+    bool isTopEdge() const { return m_topEdge; }
     void setNotificationCount(int count);
     void setLauncherOpen(bool open);
     void setQuickSettingsOpen(bool open);
@@ -234,12 +237,15 @@ protected:
 
 private:
     void refreshWindows();
+    void refreshWorkspaces();
     void applyShelfStyle();
     void updateClockText();
     void applyPerformanceSettings();
     QString keyForWindow(const XWindowInfo &w) const;
 
     IconButton *m_launcherBtn = nullptr;
+    QWidget *m_wsHost = nullptr;
+    QHBoxLayout *m_wsLayout = nullptr;
     QHBoxLayout *m_appsLayout = nullptr;
     QWidget *m_appsHost = nullptr;
     QPushButton *m_dateBtn = nullptr;
@@ -252,6 +258,11 @@ private:
     QTimer m_debounceTimer;
     QTimer m_clockTimer;
     QList<XWindowInfo> m_lastWindows;
+    QStringList m_pinnedKeys;
+    bool m_topEdge = false;
+    bool m_use12Hour = false;
+    int m_lastWsCount = -1;
+    int m_lastWsCur = -1;
     QString m_lastTimeStr;
     QString m_lastDateStr;
     int m_notifCount = 0;
@@ -274,6 +285,7 @@ private:
     void hidePopups();
     void handleIpc(const QJsonObject &msg);
     void triggerLock();
+    void showPowerMenu();
 
     DesktopCanvas *m_canvas = nullptr;
     VelqiShelf *m_shelf = nullptr;

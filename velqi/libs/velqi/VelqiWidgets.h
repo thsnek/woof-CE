@@ -2,6 +2,7 @@
 
 #include <QAbstractButton>
 #include <QColor>
+#include <QDialog>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -9,6 +10,7 @@
 #include <QString>
 #include <QStringList>
 #include <QWidget>
+#include <functional>
 
 namespace Velqi {
 
@@ -245,6 +247,63 @@ private:
     bool m_hovered = false;
     bool m_customTone = false;
     QColor m_bg, m_fg;
+};
+
+class SectionHeader : public QWidget {
+    Q_OBJECT
+public:
+    explicit SectionHeader(const QString &title, QWidget *parent = nullptr);
+    void setAction(const QString &label, const std::function<void()> &callback);
+    void setTitle(const QString &title);
+
+private:
+    void applyTheme();
+    QLabel *m_title = nullptr;
+    Button *m_action = nullptr;
+    QHBoxLayout *m_lay = nullptr;
+};
+
+class StatusBadge : public QLabel {
+    Q_OBJECT
+public:
+    enum Tone { Neutral, Positive, Warning, Error, Accent };
+    explicit StatusBadge(const QString &text, Tone tone = Neutral, QWidget *parent = nullptr);
+    void setTone(Tone tone);
+
+private:
+    void applyTheme();
+    Tone m_tone = Neutral;
+};
+
+class ConfirmDialog : public QDialog {
+    Q_OBJECT
+public:
+    static bool ask(QWidget *parent, const QString &title, const QString &message,
+                    const QString &confirmText = QStringLiteral("Confirm"),
+                    bool destructive = false);
+    explicit ConfirmDialog(const QString &title, const QString &message,
+                           const QString &confirmText, bool destructive,
+                           QWidget *parent = nullptr);
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+};
+
+class PowerMenuDialog : public QDialog {
+    Q_OBJECT
+public:
+    enum Action { Cancel, Lock, Logout, Suspend, Reboot, Shutdown };
+    explicit PowerMenuDialog(QWidget *parent = nullptr);
+    Action selectedAction() const { return m_action; }
+    static bool suspendSupported();
+    static void executeAction(Action action);
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
+
+private:
+    Action m_action = Cancel;
 };
 
 } // namespace Velqi

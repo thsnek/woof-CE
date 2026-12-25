@@ -156,18 +156,23 @@ QString Theme::defaultWallpaper(bool dark) {
 Theme::Theme(QObject *parent) : QObject(parent) {
     reload();
     ensureWatch();
-    connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this]() {
+    auto triggerReload = [this]() {
         QTimer::singleShot(45, this, [this]() {
             reload();
             applyToApplication();
             ensureWatch();
             emit changed();
         });
-    });
+    };
+    connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, triggerReload);
+    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, triggerReload);
 }
 
 void Theme::ensureWatch() {
     const QString p = configPath();
+    const QString dir = QFileInfo(p).absolutePath();
+    if (!dir.isEmpty() && QDir(dir).exists() && !m_watcher.directories().contains(dir))
+        m_watcher.addPath(dir);
     if (QFile::exists(p) && !m_watcher.files().contains(p))
         m_watcher.addPath(p);
 }
@@ -182,6 +187,13 @@ void Theme::reload() {
     m_wallpaper = s.value(QStringLiteral("wallpaper"), QString()).toString();
     if (m_wallpaper.isEmpty() || !QFile::exists(m_wallpaper))
         m_wallpaper = defaultWallpaper(m_dark);
+    m_fontScale = qBound(0.85, s.value(QStringLiteral("font_scale"), 1.0).toDouble(), 1.40);
+    m_highContrast = s.value(QStringLiteral("high_contrast"), false).toBool();
+    m_reducedMotion = s.value(QStringLiteral("reduced_motion"), false).toBool();
+    m_iconSizePreset = qBound(0, s.value(QStringLiteral("icon_size"), 1).toInt(), 2);
+    const QString fam = s.value(QStringLiteral("font_family"), QStringLiteral("Inter")).toString().trimmed();
+    m_fontFamily = fam.isEmpty() ? QStringLiteral("Inter") : fam;
+    m_fontCacheReady = false;
     rebuildPalette();
 }
 
@@ -199,21 +211,21 @@ void Theme::rebuildPalette() {
 
     if (m_dark) {
         // Refined neutral charcoal tonal hierarchy
-        m_palette.surfaceContainerLowest  = hslTone(deg, neutralSat, 0.068);
-        m_palette.surfaceDim              = hslTone(deg, neutralSat, 0.080);
-        m_palette.surface                 = hslTone(deg, neutralSat, 0.092);
-        m_palette.surfaceContainerLow     = hslTone(deg, neutralSat, 0.114);
-        m_palette.surfaceContainer        = hslTone(deg, neutralSat, 0.136);
-        m_palette.surfaceContainerHigh    = hslTone(deg, neutralSat, 0.168);
-        m_palette.surfaceContainerHighest = hslTone(deg, neutralSat, 0.210);
+        m_palette.surfaceContainerLowest  = hslTone(deg, neutralSat, m_highContrast ? 0.035 : 0.068);
+        m_palette.surfaceDim              = hslTone(deg, neutralSat, m_highContrast ? 0.050 : 0.080);
+        m_palette.surface                 = hslTone(deg, neutralSat, m_highContrast ? 0.062 : 0.092);
+        m_palette.surfaceContainerLow     = hslTone(deg, neutralSat, m_highContrast ? 0.090 : 0.114);
+        m_palette.surfaceContainer        = hslTone(deg, neutralSat, m_highContrast ? 0.115 : 0.136);
+        m_palette.surfaceContainerHigh    = hslTone(deg, neutralSat, m_highContrast ? 0.155 : 0.168);
+        m_palette.surfaceContainerHighest = hslTone(deg, neutralSat, m_highContrast ? 0.210 : 0.210);
 
-        m_palette.onSurface        = QColor("#ECEEF2");
-        m_palette.onSurfaceVariant = QColor("#9A9FA9");
+        m_palette.onSurface        = m_highContrast ? QColor("#FFFFFF") : QColor("#ECEEF2");
+        m_palette.onSurfaceVariant = m_highContrast ? QColor("#C6CCD6") : QColor("#9A9FA9");
 
-        m_palette.primary            = hslTone(deg, accentSat, achromatic ? 0.72 : 0.67);
-        m_palette.onPrimary          = hslTone(deg, accentSat * 0.6, 0.11);
+        m_palette.primary            = hslTone(deg, accentSat, achromatic ? 0.72 : (m_highContrast ? 0.74 : 0.67));
+        m_palette.onPrimary          = hslTone(deg, accentSat * 0.6, 0.09);
         m_palette.primaryContainer   = hslTone(deg, accentSat * 0.65, 0.23);
-        m_palette.onPrimaryContainer = hslTone(deg, accentSat * 0.55, 0.90);
+        m_palette.onPrimaryContainer = hslTone(deg, accentSat * 0.55, 0.92);
 
         m_palette.secondary            = hslTone(deg, accentSat * 0.35, 0.72);
         m_palette.onSecondary          = hslTone(deg, accentSat * 0.30, 0.14);
@@ -225,8 +237,8 @@ void Theme::rebuildPalette() {
         m_palette.tertiaryContainer   = hslTone(tertDeg, achromatic ? 0.08 : accentSat * 0.55, 0.23);
         m_palette.onTertiaryContainer = QColor("#E8EAEF");
 
-        m_palette.outline        = hslTone(deg, 0.04, 0.34);
-        m_palette.outlineVariant = hslTone(deg, 0.04, 0.20);
+        m_palette.outline        = hslTone(deg, 0.04, m_highContrast ? 0.56 : 0.34);
+        m_palette.outlineVariant = hslTone(deg, 0.04, m_highContrast ? 0.38 : 0.20);
 
         m_palette.error            = QColor("#E0857E");
         m_palette.onError          = QColor("#2B0B09");
@@ -237,20 +249,20 @@ void Theme::rebuildPalette() {
     } else {
         // Refined soft warm-neutral light mode with crisp near-white content surfaces
         m_palette.surfaceContainerLowest  = QColor("#FFFFFF");
-        m_palette.surface                 = hslTone(deg, neutralSat * 0.7, 0.972);
-        m_palette.surfaceContainerLow     = hslTone(deg, neutralSat * 0.8, 0.948);
+        m_palette.surface                 = hslTone(deg, neutralSat * 0.7, m_highContrast ? 0.990 : 0.972);
+        m_palette.surfaceContainerLow     = hslTone(deg, neutralSat * 0.8, m_highContrast ? 0.955 : 0.948);
         m_palette.surfaceContainer        = hslTone(deg, neutralSat * 0.9, 0.922);
         m_palette.surfaceContainerHigh    = hslTone(deg, neutralSat * 1.0, 0.892);
         m_palette.surfaceContainerHighest = hslTone(deg, neutralSat * 1.1, 0.855);
         m_palette.surfaceDim              = hslTone(deg, neutralSat * 0.9, 0.875);
 
-        m_palette.onSurface        = QColor("#181A1F");
-        m_palette.onSurfaceVariant = QColor("#5D626E");
+        m_palette.onSurface        = m_highContrast ? QColor("#000000") : QColor("#181A1F");
+        m_palette.onSurfaceVariant = m_highContrast ? QColor("#2E333D") : QColor("#5D626E");
 
-        m_palette.primary            = hslTone(deg, accentSat * 1.05, achromatic ? 0.36 : 0.39);
+        m_palette.primary            = hslTone(deg, accentSat * 1.05, achromatic ? 0.32 : (m_highContrast ? 0.32 : 0.39));
         m_palette.onPrimary          = QColor("#FFFFFF");
         m_palette.primaryContainer   = hslTone(deg, accentSat * 0.78, 0.89);
-        m_palette.onPrimaryContainer = hslTone(deg, accentSat * 0.85, 0.17);
+        m_palette.onPrimaryContainer = hslTone(deg, accentSat * 0.85, 0.14);
 
         m_palette.secondary            = hslTone(deg, accentSat * 0.35, 0.38);
         m_palette.onSecondary          = QColor("#FFFFFF");
@@ -262,8 +274,8 @@ void Theme::rebuildPalette() {
         m_palette.tertiaryContainer   = hslTone(tertDeg, achromatic ? 0.10 : accentSat * 0.55, 0.89);
         m_palette.onTertiaryContainer = QColor("#1D2026");
 
-        m_palette.outline        = hslTone(deg, 0.05, 0.56);
-        m_palette.outlineVariant = hslTone(deg, 0.05, 0.84);
+        m_palette.outline        = hslTone(deg, 0.05, m_highContrast ? 0.35 : 0.56);
+        m_palette.outlineVariant = hslTone(deg, 0.05, m_highContrast ? 0.62 : 0.84);
 
         m_palette.error            = QColor("#B44740");
         m_palette.onError          = QColor("#FFFFFF");
@@ -337,13 +349,80 @@ void Theme::setWallpaper(const QString &path, bool persist) {
     emit changed();
 }
 
+void Theme::setFontScale(qreal scale, bool persist) {
+    m_fontScale = qBound(0.85, scale, 1.40);
+    m_fontCacheReady = false;
+    m_cachedStyleSheet.clear();
+    if (persist) {
+        QSettings s(configPath(), QSettings::IniFormat);
+        s.setValue(QStringLiteral("font_scale"), m_fontScale);
+        s.sync();
+        ensureWatch();
+    }
+    applyToApplication();
+    emit changed();
+}
+
+void Theme::setHighContrast(bool enabled, bool persist) {
+    m_highContrast = enabled;
+    rebuildPalette();
+    if (persist) {
+        QSettings s(configPath(), QSettings::IniFormat);
+        s.setValue(QStringLiteral("high_contrast"), m_highContrast);
+        s.sync();
+        ensureWatch();
+    }
+    applyToApplication();
+    emit changed();
+}
+
+void Theme::setReducedMotion(bool enabled, bool persist) {
+    m_reducedMotion = enabled;
+    if (persist) {
+        QSettings s(configPath(), QSettings::IniFormat);
+        s.setValue(QStringLiteral("reduced_motion"), m_reducedMotion);
+        s.sync();
+        ensureWatch();
+    }
+    emit changed();
+}
+
+void Theme::setIconSizePreset(int preset, bool persist) {
+    m_iconSizePreset = qBound(0, preset, 2);
+    if (persist) {
+        QSettings s(configPath(), QSettings::IniFormat);
+        s.setValue(QStringLiteral("icon_size"), m_iconSizePreset);
+        s.sync();
+        ensureWatch();
+    }
+    emit changed();
+}
+
+void Theme::setFontFamily(const QString &family, bool persist) {
+    const QString f = family.trimmed();
+    if (f.isEmpty()) return;
+    m_fontFamily = f;
+    m_fontCacheReady = false;
+    m_cachedStyleSheet.clear();
+    if (persist) {
+        QSettings s(configPath(), QSettings::IniFormat);
+        s.setValue(QStringLiteral("font_family"), m_fontFamily);
+        s.sync();
+        ensureWatch();
+    }
+    applyToApplication();
+    emit changed();
+}
+
 QFont Theme::font(TypeRole role) const {
     if (!m_fontCacheReady) {
-        const QString uiFamily = QStringLiteral("Inter");
-        const QString dispFamily = QStringLiteral("Inter Display");
+        const QString uiFamily = m_fontFamily;
+        const QString dispFamily = (m_fontFamily == QLatin1String("Inter"))
+            ? QStringLiteral("Inter Display") : m_fontFamily;
+        auto sc = [&](int basePx) { return qMax(9, int(std::lround(basePx * m_fontScale))); };
         auto init = [&](TypeRole r, const QString &fam, int px, QFont::Weight w, qreal ls = 0.0, bool mono = false) {
             QFont f(fam);
-            f.setPixelSize(px);
+            f.setPixelSize(sc(px));
             f.setWeight(w);
             if (ls != 0.0) f.setLetterSpacing(QFont::AbsoluteSpacing, ls);
             if (mono) f.setStyleHint(QFont::Monospace);
@@ -351,9 +430,9 @@ QFont Theme::font(TypeRole role) const {
         };
         init(TypeRole::DisplayLarge,   dispFamily, 68, QFont::Medium,   -1.6);
         init(TypeRole::DisplayMedium,  dispFamily, 38, QFont::DemiBold, -0.7);
-        init(TypeRole::HeadlineLarge,  dispFamily, 24, QFont::DemiBold, -0.4);
-        init(TypeRole::HeadlineMedium, dispFamily, 19, QFont::DemiBold, -0.2);
-        init(TypeRole::TitleLarge,     uiFamily,   16, QFont::DemiBold);
+        init(TypeRole::HeadlineLarge,  dispFamily, 23, QFont::DemiBold, -0.4);
+        init(TypeRole::HeadlineMedium, dispFamily, 18, QFont::DemiBold, -0.2);
+        init(TypeRole::TitleLarge,     uiFamily,   15, QFont::DemiBold);
         init(TypeRole::TitleMedium,    uiFamily,   14, QFont::Medium);
         init(TypeRole::BodyLarge,      uiFamily,   14, QFont::Normal);
         init(TypeRole::BodyMedium,     uiFamily,   13, QFont::Normal);
@@ -375,7 +454,7 @@ QString Theme::buildStyleSheet() const {
     m_cachedStyleSheet = QStringLiteral(R"(
         QWidget {
             color: %1;
-            font-family: "Inter", "DejaVu Sans", sans-serif;
+            font-family: "%11", "Inter", "DejaVu Sans", sans-serif;
             selection-background-color: %2;
             selection-color: %3;
         }
@@ -387,25 +466,72 @@ QString Theme::buildStyleSheet() const {
             background-color: %4;
             color: %1;
             border: 1px solid %8;
-            border-radius: 9px;
-            padding: 7px 12px;
+            border-radius: 8px;
+            padding: 6px 11px;
         }
         QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QSpinBox:focus, QComboBox:focus {
             border: 1px solid %5;
         }
+        QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {
+            color: %10;
+            background-color: %9;
+        }
         QComboBox::drop-down {
             border: none;
-            width: 26px;
+            width: 24px;
         }
         QComboBox QAbstractItemView {
             background-color: %7;
             color: %1;
             border: 1px solid %8;
-            border-radius: 10px;
+            border-radius: 9px;
             padding: 4px;
             outline: none;
             selection-background-color: %2;
             selection-color: %3;
+        }
+        QCheckBox, QRadioButton {
+            spacing: 8px;
+            color: %1;
+        }
+        QCheckBox::indicator, QRadioButton::indicator {
+            width: 16px;
+            height: 16px;
+            border: 1px solid %8;
+            background-color: %4;
+        }
+        QCheckBox::indicator { border-radius: 4px; }
+        QRadioButton::indicator { border-radius: 8px; }
+        QCheckBox::indicator:checked, QRadioButton::indicator:checked {
+            background-color: %5;
+            border-color: %5;
+        }
+        QProgressBar {
+            background-color: %4;
+            border: none;
+            border-radius: 3px;
+            height: 6px;
+            text-align: center;
+        }
+        QProgressBar::chunk {
+            background-color: %5;
+            border-radius: 3px;
+        }
+        QTabWidget::pane {
+            border: 1px solid %8;
+            border-radius: 10px;
+            background: %9;
+        }
+        QTabBar::tab {
+            background: transparent;
+            color: %10;
+            padding: 7px 14px;
+            border-bottom: 2px solid transparent;
+            font-weight: 500;
+        }
+        QTabBar::tab:selected {
+            color: %1;
+            border-bottom: 2px solid %5;
         }
         QListWidget, QTreeWidget, QTableWidget {
             background: transparent;
@@ -413,14 +539,14 @@ QString Theme::buildStyleSheet() const {
             outline: none;
             color: %1;
         }
-        QListWidget::item {
-            border-radius: 9px;
-            padding: 7px 10px;
+        QListWidget::item, QTreeWidget::item {
+            border-radius: 8px;
+            padding: 6px 10px;
         }
-        QListWidget::item:hover {
+        QListWidget::item:hover, QTreeWidget::item:hover {
             background-color: %4;
         }
-        QListWidget::item:selected {
+        QListWidget::item:selected, QTreeWidget::item:selected {
             background-color: %2;
             color: %3;
         }
@@ -429,7 +555,7 @@ QString Theme::buildStyleSheet() const {
             alternate-background-color: %9;
         }
         QTableWidget::item {
-            padding: 6px 10px;
+            padding: 5px 10px;
         }
         QTableWidget::item:selected {
             background-color: %2;
@@ -440,7 +566,7 @@ QString Theme::buildStyleSheet() const {
             color: %10;
             border: none;
             border-bottom: 1px solid %8;
-            padding: 7px 10px;
+            padding: 6px 10px;
             font-weight: 500;
             font-size: 12px;
         }
@@ -481,12 +607,12 @@ QString Theme::buildStyleSheet() const {
             background-color: %7;
             color: %1;
             border: 1px solid %8;
-            border-radius: 12px;
-            padding: 5px;
+            border-radius: 10px;
+            padding: 4px;
         }
         QMenu::item {
-            padding: 7px 16px;
-            border-radius: 7px;
+            padding: 6px 14px;
+            border-radius: 6px;
         }
         QMenu::item:selected {
             background-color: %2;
@@ -495,18 +621,19 @@ QString Theme::buildStyleSheet() const {
         QMenu::separator {
             height: 1px;
             background: %8;
-            margin: 5px 8px;
+            margin: 4px 8px;
         }
         QToolTip {
             background-color: %7;
             color: %1;
             border: 1px solid %8;
-            border-radius: 7px;
-            padding: 5px 9px;
+            border-radius: 6px;
+            padding: 4px 8px;
             font-size: 12px;
         }
-        QMessageBox {
+        QDialog, QMessageBox {
             background-color: %7;
+            color: %1;
         }
     )")
         .arg(p.onSurface.name())                 // %1
@@ -518,7 +645,8 @@ QString Theme::buildStyleSheet() const {
         .arg(p.surfaceContainer.name())          // %7
         .arg(p.outlineVariant.name())            // %8
         .arg(p.surfaceContainerLow.name())       // %9
-        .arg(p.onSurfaceVariant.name());         // %10
+        .arg(p.onSurfaceVariant.name())          // %10
+        .arg(m_fontFamily);                      // %11
     return m_cachedStyleSheet;
 }
 

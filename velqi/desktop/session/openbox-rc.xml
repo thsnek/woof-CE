@@ -25,16 +25,21 @@
     <animateIconify>no</animateIconify>
   </theme>
   <desktops>
-    <number>1</number>
+    <number>2</number>
     <firstdesk>1</firstdesk>
-    <names><name>Velqi</name></names>
+    <names>
+      <name>Workspace 1</name>
+      <name>Workspace 2</name>
+      <name>Workspace 3</name>
+      <name>Workspace 4</name>
+    </names>
     <popupTime>0</popupTime>
   </desktops>
   <margins>
-    <top>6</top>
-    <bottom>68</bottom>
-    <left>6</left>
-    <right>6</right>
+    <top>0</top>
+    <bottom>52</bottom>
+    <left>0</left>
+    <right>0</right>
   </margins>
   <keyboard>
     <keybind key="A-Tab">
@@ -46,18 +51,53 @@
     <keybind key="A-F4">
       <action name="Close"/>
     </keybind>
+    <keybind key="W-Up">
+      <action name="ToggleMaximize"/>
+    </keybind>
+    <keybind key="W-Down">
+      <action name="Iconify"/>
+    </keybind>
+    <keybind key="W-Left">
+      <action name="UnmaximizeFull"/>
+      <action name="MoveResizeTo"><x>0</x><y>0</y><width>50%</width><height>100%</height></action>
+    </keybind>
+    <keybind key="W-Right">
+      <action name="UnmaximizeFull"/>
+      <action name="MoveResizeTo"><x>-0</x><y>0</y><width>50%</width><height>100%</height></action>
+    </keybind>
+    <keybind key="W-d">
+      <action name="ToggleShowDesktop"/>
+    </keybind>
+    <keybind key="C-A-Left">
+      <action name="GoToDesktop"><to>left</to><wrap>no</wrap></action>
+    </keybind>
+    <keybind key="C-A-Right">
+      <action name="GoToDesktop"><to>right</to><wrap>no</wrap></action>
+    </keybind>
     <keybind key="C-A-t">
       <action name="Execute"><command>velqi-terminal</command></action>
     </keybind>
     <keybind key="C-A-l">
       <action name="Execute"><command>velqi-notify --lock</command></action>
     </keybind>
+    <keybind key="C-A-Delete">
+      <action name="Execute"><command>velqi-notify --power-menu</command></action>
+    </keybind>
     <keybind key="W-space">
       <action name="Execute"><command>velqi-notify --toggle-launcher</command></action>
     </keybind>
+    <keybind key="XF86AudioRaiseVolume">
+      <action name="Execute"><command>amixer -q sset Master 5%+</command></action>
+    </keybind>
+    <keybind key="XF86AudioLowerVolume">
+      <action name="Execute"><command>amixer -q sset Master 5%-</command></action>
+    </keybind>
+    <keybind key="XF86AudioMute">
+      <action name="Execute"><command>amixer -q sset Master toggle</command></action>
+    </keybind>
   </keyboard>
   <mouse>
-    <dragThreshold>1</dragThreshold>
+    <dragThreshold>2</dragThreshold>
     <doubleClickTime>400</doubleClickTime>
     <context name="Frame">
       <mousebind button="A-Left" action="Drag"><action name="Move"/></mousebind>
@@ -74,6 +114,9 @@
     <!-- All Velqi OS native Qt5 apps draw their own rounded Velqi::Window frame -->
     <application name="velqi-*">
       <decor>no</decor>
+    </application>
+    <application class="Firefox*">
+      <maximized>no</maximized>
     </application>
   </applications>
 </openbox_config>

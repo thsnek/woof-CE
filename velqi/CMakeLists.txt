@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(VelqiOS VERSION 0.1.0 LANGUAGES C CXX)
+project(VelqiOS VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -44,15 +44,25 @@ add_subdirectory(apps/calc)
 add_subdirectory(apps/clock)
 add_subdirectory(apps/archive)
 add_subdirectory(apps/updates)
+add_subdirectory(apps/setup)
+add_subdirectory(apps/installer)
 
-# Install SVG assets and wallpapers
+# Install SVG assets, wallpapers, and GRUB2 boot splash
 install(DIRECTORY assets/icons/ DESTINATION share/velqi/icons)
 install(DIRECTORY assets/wallpapers/ DESTINATION share/velqi/wallpapers)
+install(DIRECTORY assets/boot/ DESTINATION share/velqi/boot)
 
 # Install session scripts, Openbox config, and desktop entries
 install(PROGRAMS desktop/session/velqi-session DESTINATION bin)
 install(FILES desktop/session/openbox-rc.xml DESTINATION share/velqi/openbox RENAME rc.xml)
 install(DIRECTORY desktop/session/applications/ DESTINATION share/applications)
 
-# Install package, A/B update, and adaptive performance CLI tools
-install(PROGRAMS tools/velqi-pkg tools/velqi-sysupdate tools/velqi-perf-apply DESTINATION bin)
+# Install package, A/B update, network, firewall, installer, and adaptive performance CLI tools
+install(PROGRAMS
+    tools/velqi-pkg
+    tools/velqi-sysupdate
+    tools/velqi-perf-apply
+    tools/velqi-netmgr
+    tools/velqi-firewall
+    tools/velqi-install-backend
+    DESTINATION bin)

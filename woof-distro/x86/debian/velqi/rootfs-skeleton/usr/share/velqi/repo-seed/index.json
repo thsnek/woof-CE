@@ -1,56 +1,95 @@
 {
-  "schema": 1,
-  "repository": "Velqi OS App Catalog",
-  "arch": "i386",
-  "updated_at": "2026-12-25T11:45:00Z",
+  "schema": 2,
+  "repository": "Velqi OS 0.2.0 App & Driver Catalog",
+  "updated_at": "2026-12-25T20:40:00Z",
   "packages": [
     {
-      "id": "netsurf",
-      "name": "NetSurf",
-      "version": "3.11",
+      "id": "chromium",
+      "name": "Chromium",
+      "version": "131",
+      "arch": "x86_64",
       "category": "Internet",
-      "icon": "network",
-      "description": "Fast, lightweight web browser built for low-memory environments with crisp page rendering.",
-      "exec": "bin/netsurf",
-      "size": 2450000,
-      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
-      "url": "https://github.com/thsnek/woof-CE/releases/latest/download/netsurf-3.11-i386.velqipkg"
+      "icon": "browser",
+      "deb_package": "chromium",
+      "description": "Open-source Chromium web browser from Debian Bookworm (alternative to default Firefox ESR).",
+      "size": 84000000
     },
     {
-      "id": "micro",
-      "name": "Micro",
-      "version": "2.0.14",
+      "id": "epiphany",
+      "name": "GNOME Web (Epiphany)",
+      "version": "43.1",
+      "arch": "all",
+      "category": "Internet",
+      "icon": "browser",
+      "deb_package": "epiphany-browser",
+      "description": "Lightweight WebKitGTK web browser suitable for lower-memory systems.",
+      "size": 19000000
+    },
+    {
+      "id": "velqi-htop",
+      "name": "htop",
+      "version": "3.2.2",
+      "arch": "all",
+      "category": "Developer",
+      "icon": "sysmon",
+      "deb_package": "htop",
+      "description": "Interactive terminal process viewer and system resource monitor.",
+      "size": 165000
+    },
+    {
+      "id": "velqi-nano",
+      "name": "GNU nano",
+      "version": "7.2",
+      "arch": "all",
       "category": "Developer",
       "icon": "terminal",
-      "description": "Clean terminal text and code editor with syntax highlighting, mouse support, and familiar shortcuts.",
-      "exec": "bin/micro",
-      "size": 4120000,
-      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
-      "url": "https://github.com/thsnek/woof-CE/releases/latest/download/micro-2.0.14-i386.velqipkg"
+      "deb_package": "nano",
+      "description": "Friendly, lightweight terminal text editor for configuration files and scripts.",
+      "size": 680000
     },
     {
-      "id": "mpv-lite",
-      "name": "Media Player",
+      "id": "mpv",
+      "name": "mpv Media Player",
       "version": "0.35.1",
+      "arch": "all",
       "category": "Media",
       "icon": "gallery",
-      "description": "Minimalist audio and video player tuned for smooth playback on software-rendered displays.",
-      "exec": "bin/mpv-lite",
-      "size": 6800000,
-      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
-      "url": "https://github.com/thsnek/woof-CE/releases/latest/download/mpv-lite-0.35.1-i386.velqipkg"
+      "deb_package": "mpv",
+      "description": "Minimalist high-performance audio and video player tuned for desktop and VM playback.",
+      "size": 12400000
     },
     {
       "id": "featherpad",
       "name": "FeatherPad",
-      "version": "1.4.1",
+      "version": "1.3.5",
+      "arch": "all",
       "category": "Productivity",
       "icon": "notes",
-      "description": "Tabbed plain-text and Markdown editor with line numbers, search, and lightweight Qt5 startup.",
-      "exec": "bin/featherpad",
-      "size": 3180000,
-      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
-      "url": "https://github.com/thsnek/woof-CE/releases/latest/download/featherpad-1.4.1-i386.velqipkg"
+      "deb_package": "featherpad",
+      "description": "Tabbed Qt5 plain-text and Markdown editor with syntax highlighting and search.",
+      "size": 3180000
+    },
+    {
+      "id": "velqi-firmware-free",
+      "name": "Linux Free Firmware Pack",
+      "version": "20230210",
+      "arch": "all",
+      "category": "Drivers",
+      "icon": "settings",
+      "deb_package": "firmware-linux-free",
+      "description": "Open-source kernel firmware blobs for network, storage, and audio hardware.",
+      "size": 280000
+    },
+    {
+      "id": "velqi-printing-cups",
+      "name": "CUPS Printing Support",
+      "version": "2.4.2",
+      "arch": "all",
+      "category": "Drivers",
+      "icon": "settings",
+      "deb_package": "cups",
+      "description": "Standard Linux printing system (CUPS) for USB and network IPP printers.",
+      "size": 14500000
     }
   ]
 }
