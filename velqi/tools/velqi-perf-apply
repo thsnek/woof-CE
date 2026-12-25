@@ -1,0 +1,131 @@
+#!/bin/sh
+# velqi-perf-apply: Adaptive ZRAM, kernel VM tuning, and CPU governor helper for Velqi OS.
+# Automatically detects hardware (RAM, CPU cores, QEMU/TCG virtualization, battery) and
+# applies resource-appropriate tuning without modifying the Linux kernel.
+
+set -u
+
+MODE_ARG="${1:-}"
+CONF_FILE="/root/.config/velqi/performance.conf"
+
+# Detect total RAM (MiB) and CPU cores
+MEM_KB="$(awk '/^MemTotal:/{print $2; exit}' /proc/meminfo 2>/dev/null || echo 524288)"
+MEM_MB=$(( MEM_KB / 1024 ))
+CORES="$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)"
+[ "$CORES" -lt 1 ] && CORES=1
+
+# Detect software emulation (QEMU TCG vs KVM / bare metal)
+IS_SOFT_EMU=0
+VENDOR="$(cat /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/product_name 2>/dev/null | tr 'A-Z' 'a-z')"
+CLKSRC="$(cat /sys/devices/system/clocksource/clocksource0/current_clocksource 2>/dev/null || true)"
+case "$VENDOR" in
+  *qemu*|*bochs*)
+    case "$CLKSRC" in
+      *kvm*) IS_SOFT_EMU=0 ;;
+      *)     IS_SOFT_EMU=1 ;;
+    esac
+    ;;
+esac
+
+# Determine requested mode
+CFG_MODE="automatic"
+if [ -n "$MODE_ARG" ] && [ "$MODE_ARG" != "--boot" ]; then
+  CFG_MODE="$MODE_ARG"
+elif [ -f "$CONF_FILE" ]; then
+  VAL="$(sed -n 's/^mode=\(.*\)$/\1/p' "$CONF_FILE" | head -n 1 | tr -d '\r ')"
+  [ -n "$VAL" ] && CFG_MODE="$VAL"
+fi
+
+# Resolve effective mode
+EFF_MODE="$CFG_MODE"
+if [ "$CFG_MODE" = "automatic" ]; then
+  if [ "$MEM_MB" -le 600 ] || { [ "$IS_SOFT_EMU" -eq 1 ] && [ "$CORES" -le 1 ]; }; then
+    EFF_MODE="ultra_lite"
+  elif [ "$MEM_MB" -ge 3500 ] && [ "$CORES" -ge 4 ] && [ "$IS_SOFT_EMU" -eq 0 ]; then
+    EFF_MODE="performance"
+  else
+    EFF_MODE="balanced"
+  fi
+fi
+
+mkdir -p /run
+echo "$EFF_MODE" > /run/velqi-perf-mode
+
+# Apply kernel VM parameters tuned to RAM tier & mode
+case "$EFF_MODE" in
+  ultra_lite)
+    SWAPPINESS=100
+    VFS_PRESSURE=160
+    DIRTY_RATIO=10
+    DIRTY_BG=3
+    GOV="schedutil"
+    ;;
+  power_saver)
+    SWAPPINESS=80
+    VFS_PRESSURE=120
+    DIRTY_RATIO=15
+    DIRTY_BG=5
+    GOV="powersave"
+    ;;
+  performance)
+    SWAPPINESS=20
+    VFS_PRESSURE=50
+    DIRTY_RATIO=25
+    DIRTY_BG=10
+    GOV="performance"
+    ;;
+  *) # balanced
+    SWAPPINESS=60
+    VFS_PRESSURE=100
+    DIRTY_RATIO=15
+    DIRTY_BG=5
+    GOV="schedutil"
+    ;;
+esac
+
+# Low-RAM override even if user chose balanced/performance on <= 512MB
+if [ "$MEM_MB" -le 520 ] && [ "$SWAPPINESS" -lt 90 ]; then
+  SWAPPINESS=95
+fi
+
+[ -w /proc/sys/vm/swappiness ] && echo "$SWAPPINESS" > /proc/sys/vm/swappiness 2>/dev/null || true
+[ -w /proc/sys/vm/vfs_cache_pressure ] && echo "$VFS_PRESSURE" > /proc/sys/vm/vfs_cache_pressure 2>/dev/null || true
+[ -w /proc/sys/vm/dirty_ratio ] && echo "$DIRTY_RATIO" > /proc/sys/vm/dirty_ratio 2>/dev/null || true
+[ -w /proc/sys/vm/dirty_background_ratio ] && echo "$DIRTY_BG" > /proc/sys/vm/dirty_background_ratio 2>/dev/null || true
+# Zero page-cluster eliminates wasteful multi-page readahead on ZRAM swap
+[ -w /proc/sys/vm/page-cluster ] && echo 0 > /proc/sys/vm/page-cluster 2>/dev/null || true
+
+# Apply CPU frequency governor if scaling is available (physical PCs)
+for gfile in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+  [ -w "$gfile" ] && echo "$GOV" > "$gfile" 2>/dev/null || true
+done
+
+# Configure adaptive ZRAM swap on boot if not already active
+if [ "$MODE_ARG" = "--boot" ]; then
+  if ! grep -q '/dev/zram0' /proc/swaps 2>/dev/null; then
+    modprobe zram num_devices=1 2>/dev/null || true
+    if [ -d /sys/block/zram0 ]; then
+      # Choose adaptive ZRAM size: aggressive on 256-512MB, moderate on 1-2GB, capped on 4-8GB
+      if [ "$MEM_MB" -le 300 ]; then
+        ZRAM_MB=$(( MEM_MB * 75 / 100 ))
+      elif [ "$MEM_MB" -le 600 ]; then
+        ZRAM_MB=$(( MEM_MB * 60 / 100 ))
+      elif [ "$MEM_MB" -le 2200 ]; then
+        ZRAM_MB=$(( MEM_MB * 50 / 100 ))
+      else
+        ZRAM_MB=1024
+      fi
+      [ "$ZRAM_MB" -lt 128 ] && ZRAM_MB=128
+      # Prefer lzo-rle (compiled into existing kernel, ultra-low CPU overhead on TCG/ARM64)
+      if grep -qw 'lzo-rle' /sys/block/zram0/comp_algorithm 2>/dev/null; then
+        echo lzo-rle > /sys/block/zram0/comp_algorithm 2>/dev/null || true
+      fi
+      echo "${ZRAM_MB}M" > /sys/block/zram0/disksize 2>/dev/null || true
+      if mkswap /dev/zram0 >/dev/null 2>&1; then
+        swapon -p 100 /dev/zram0 2>/dev/null || swapon /dev/zram0 2>/dev/null || true
+      fi
+    fi
+  fi
+fi
+
+exit 0

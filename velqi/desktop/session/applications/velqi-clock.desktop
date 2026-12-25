@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Clock
+Comment=Clock, alarms, stopwatch and countdown timer
+Exec=velqi-clock
+Icon=clock
+Categories=Utility;Clock;
+Terminal=false

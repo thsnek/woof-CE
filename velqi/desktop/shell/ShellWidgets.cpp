@@ -1,0 +1,1330 @@
+#include "ShellWidgets.h"
+#include "VelqiIcon.h"
+#include "VelqiPerformance.h"
+#include "VelqiTheme.h"
+
+#include <QAbstractNativeEventFilter>
+#include <QApplication>
+#include <QBitmap>
+#include <QDir>
+#include <QFile>
+#include <QImageReader>
+#include <QKeyEvent>
+#include <QNetworkInterface>
+#include <QPainter>
+#include <QPainterPath>
+#include <QProcess>
+#include <QPropertyAnimation>
+#include <QRegularExpression>
+#include <QScreen>
+#include <QScrollArea>
+#include <QSvgRenderer>
+#include <QTextStream>
+#include <algorithm>
+#include <functional>
+
+namespace Velqi {
+
+class ShelfX11EventFilter : public QAbstractNativeEventFilter {
+public:
+    explicit ShelfX11EventFilter(std::function<void()> cb) : m_cb(std::move(cb)) {}
+    bool nativeEventFilter(const QByteArray &eventType, void *message, long *) override {
+        if (X11Helper::isWindowListPropertyEvent(eventType, message)) {
+            if (m_cb) m_cb();
+        }
+        return false;
+    }
+private:
+    std::function<void()> m_cb;
+};
+
+static void applyRoundedMask(QWidget *w, int radius) {
+    QBitmap mask(w->size());
+    mask.fill(Qt::color0);
+    QPainter mp(&mask);
+    mp.setBrush(Qt::color1);
+    mp.setPen(Qt::NoPen);
+    mp.drawRoundedRect(w->rect(), radius, radius);
+    w->setMask(mask);
+}
+
+static void launchCommand(QString cmd) {
+    cmd.remove(QRegularExpression(QStringLiteral("%[a-zA-Z]")));
+    cmd = cmd.trimmed();
+    if (cmd.isEmpty()) return;
+    QStringList parts = QProcess::splitCommand(cmd);
+    if (!parts.isEmpty()) {
+        QString prog = parts.takeFirst();
+        QProcess::startDetached(prog, parts);
+    }
+}
+
+static QPixmap renderWallpaperScaled(const QString &path, const QSize &sz, const QColor &fallback) {
+    QPixmap out(sz);
+    out.fill(fallback);
+    if (path.isEmpty() || !QFile::exists(path))
+        return out;
+
+    const bool smooth = Performance::instance().settings().smoothScaling;
+    QPainter pt(&out);
+    pt.setRenderHint(QPainter::Antialiasing, smooth);
+    pt.setRenderHint(QPainter::SmoothPixmapTransform, smooth);
+    if (path.endsWith(QStringLiteral(".svg"), Qt::CaseInsensitive)) {
+        QSvgRenderer r(path);
+        if (r.isValid()) r.render(&pt, QRectF(0, 0, sz.width(), sz.height()));
+    } else {
+        QImageReader reader(path);
+        reader.setAutoTransform(true);
+        const QSize orig = reader.size();
+        if (orig.isValid()) {
+            QSize target = orig.scaled(sz, Qt::KeepAspectRatioByExpanding);
+            reader.setScaledSize(target);
+        }
+        QImage img = reader.read();
+        if (!img.isNull()) {
+            if (img.size().width() < sz.width() || img.size().height() < sz.height()) {
+                img = img.scaled(sz, Qt::KeepAspectRatioByExpanding,
+                                 smooth ? Qt::SmoothTransformation : Qt::FastTransformation);
+            }
+            QPoint off(qMax(0, (img.width() - sz.width()) / 2),
+                       qMax(0, (img.height() - sz.height()) / 2));
+            pt.drawImage(0, 0, img, off.x(), off.y(), sz.width(), sz.height());
+        }
+    }
+    return out;
+}
+
+// ============================================================
+// ShelfAppButton (Clean flat-silhouette shelf icon)
+// ============================================================
+ShelfAppButton::ShelfAppButton(const QString &appKey, const QString &tooltip, QWidget *parent)
+    : QAbstractButton(parent), m_appKey(appKey) {
+    setFixedSize(48, 44);
+    setCursor(Qt::PointingHandCursor);
+    setToolTip(tooltip);
+    connect(&Theme::instance(), &Theme::changed, this, QOverload<>::of(&QWidget::update));
+}
+
+void ShelfAppButton::setRunningState(bool running, bool active) {
+    if (m_running != running || m_active != active) {
+        m_running = running;
+        m_active = active;
+        update();
+    }
+}
+
+void ShelfAppButton::enterEvent(QEvent *) { m_hovered = true; update(); }
+void ShelfAppButton::leaveEvent(QEvent *) { m_hovered = false; update(); }
+
+void ShelfAppButton::paintEvent(QPaintEvent *) {
+    QPainter pt(this);
+    pt.setRenderHint(QPainter::Antialiasing, true);
+    const auto &p = Theme::instance().palette();
+
+    if (m_hovered || m_active) {
+        pt.setPen(Qt::NoPen);
+        QColor hoverBg = m_active ? p.surfaceContainerHigh : p.surfaceContainer;
+        if (m_hovered && m_active) hoverBg = p.surfaceContainerHighest;
+        pt.setBrush(hoverBg);
+        pt.drawRoundedRect(QRectF(3, 2, width() - 6, height() - 6), 10, 10);
+    }
+
+    const int sz = m_hovered ? 34 : 32;
+    QPixmap pm = Icon::appPixmap(m_appKey, sz);
+    pt.drawPixmap((width() - sz) / 2, (height() - 4 - sz) / 2, pm);
+
+    if (m_active) {
+        pt.setPen(Qt::NoPen);
+        pt.setBrush(p.primary);
+        pt.drawRoundedRect(QRectF((width() - 16) / 2.0, height() - 3.5, 16, 2.5), 1.25, 1.25);
+    } else if (m_running) {
+        pt.setPen(Qt::NoPen);
+        pt.setBrush(p.onSurfaceVariant);
+        pt.drawRoundedRect(QRectF((width() - 6) / 2.0, height() - 3.5, 6, 2.5), 1.25, 1.25);
+    }
+}
+
+// ============================================================
+// LauncherIconTile (Standalone silhouette icon — NO card boxes)
+// ============================================================
+LauncherIconTile::LauncherIconTile(const QString &iconKey, const QString &label, QWidget *parent)
+    : QAbstractButton(parent), m_iconKey(iconKey), m_label(label) {
+    setFixedSize(96, 98);
+    setCursor(Qt::PointingHandCursor);
+    setFont(Theme::instance().font(TypeRole::LabelMedium));
+    connect(&Theme::instance(), &Theme::changed, this, QOverload<>::of(&QWidget::update));
+}
+
+void LauncherIconTile::enterEvent(QEvent *) { m_hovered = true; update(); }
+void LauncherIconTile::leaveEvent(QEvent *) { m_hovered = false; update(); }
+
+void LauncherIconTile::paintEvent(QPaintEvent *) {
+    QPainter pt(this);
+    pt.setRenderHint(QPainter::Antialiasing, true);
+    const auto &p = Theme::instance().palette();
+
+    if (m_hovered) {
+        pt.setPen(Qt::NoPen);
+        pt.setBrush(p.surfaceContainerHigh);
+        pt.drawRoundedRect(rect().adjusted(3, 2, -3, -2), 12, 12);
+    }
+
+    const int sz = m_hovered ? 46 : 44;
+    QPixmap pm = Icon::appPixmap(m_iconKey, sz);
+    pt.drawPixmap((width() - sz) / 2, 10 + (46 - sz) / 2, pm);
+
+    pt.setFont(font());
+    pt.setPen(p.onSurface);
+    pt.drawText(QRect(4, 62, width() - 8, 32), Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap, m_label);
+}
+
+// ============================================================
+// QuickFeatureTile (Restrained 2x2 Quick Settings Tile)
+// ============================================================
+QuickFeatureTile::QuickFeatureTile(const QString &iconName, const QString &title,
+                                   const QString &subtitle, QWidget *parent)
+    : QAbstractButton(parent), m_icon(iconName), m_title(title), m_subtitle(subtitle) {
+    setFixedHeight(58);
+    setMinimumWidth(148);
+    setCursor(Qt::PointingHandCursor);
+    connect(&Theme::instance(), &Theme::changed, this, QOverload<>::of(&QWidget::update));
+}
+
+void QuickFeatureTile::setActive(bool active) { m_active = active; update(); }
+void QuickFeatureTile::setSubtitle(const QString &sub) { m_subtitle = sub; update(); }
+void QuickFeatureTile::setIconName(const QString &icon) { m_icon = icon; update(); }
+void QuickFeatureTile::enterEvent(QEvent *) { m_hovered = true; update(); }
+void QuickFeatureTile::leaveEvent(QEvent *) { m_hovered = false; update(); }
+
+void QuickFeatureTile::paintEvent(QPaintEvent *) {
+    QPainter pt(this);
+    pt.setRenderHint(QPainter::Antialiasing, true);
+    const auto &p = Theme::instance().palette();
+
+    QColor bg = m_active ? p.primaryContainer : p.surfaceContainerHigh;
+    QColor fg = m_active ? p.onPrimaryContainer : p.onSurface;
+    QColor subFg = m_active ? Theme::blend(p.onPrimaryContainer, p.primaryContainer, 0.28) : p.onSurfaceVariant;
+    if (m_hovered) bg = Theme::blend(bg, fg, 0.06);
+
+    pt.setPen(m_active ? Qt::NoPen : QPen(p.outlineVariant, 0.8));
+    pt.setBrush(bg);
+    pt.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 11, 11);
+
+    pt.drawPixmap(13, (height() - 19) / 2, Icon::pixmap(m_icon, 19, fg));
+
+    QFont tf = Theme::instance().font(TypeRole::LabelLarge);
+    pt.setFont(tf);
+    pt.setPen(fg);
+    pt.drawText(QRect(42, 11, width() - 50, 18), Qt::AlignLeft | Qt::AlignVCenter, m_title);
+
+    QFont sf = Theme::instance().font(TypeRole::LabelMedium);
+    sf.setWeight(QFont::Normal);
+    pt.setFont(sf);
+    pt.setPen(subFg);
+    pt.drawText(QRect(42, 30, width() - 50, 16), Qt::AlignLeft | Qt::AlignVCenter, m_subtitle);
+}
+
+// ============================================================
+// DesktopCanvas
+// ============================================================
+DesktopCanvas::DesktopCanvas(QWidget *parent)
+    : QWidget(parent, Qt::Window | Qt::FramelessWindowHint) {
+    setAttribute(Qt::WA_X11NetWmWindowTypeDesktop, true);
+    connect(&Theme::instance(), &Theme::changed, this, &DesktopCanvas::reloadWallpaper);
+}
+
+void DesktopCanvas::refreshGeometry() {
+    QScreen *scr = QApplication::primaryScreen();
+    if (!scr) return;
+    setGeometry(scr->geometry());
+    X11Helper::setDesktopWindow(this);
+    m_cachedSize = QSize();
+    update();
+}
+
+void DesktopCanvas::reloadWallpaper() {
+    m_loadedPath.clear();
+    m_cachedSize = QSize();
+    update();
+}
+
+void DesktopCanvas::paintEvent(QPaintEvent *) {
+    QPainter pt(this);
+    const auto &t = Theme::instance();
+    const QString path = t.wallpaper().isEmpty() ? Theme::defaultWallpaper(t.isDark()) : t.wallpaper();
+
+    if (m_cachedSize != size() || m_loadedPath != path) {
+        m_loadedPath = path;
+        m_cachedSize = size();
+        m_cachedBg = renderWallpaperScaled(path, size(), t.palette().surfaceDim);
+    }
+    pt.drawPixmap(0, 0, m_cachedBg);
+}
+
+void DesktopCanvas::mousePressEvent(QMouseEvent *event) {
+    emit desktopClicked();
+    QWidget::mousePressEvent(event);
+}
+
+// ============================================================
+// AppLauncher
+// ============================================================
+AppLauncher::AppLauncher(QWidget *parent)
+    : QWidget(parent, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint) {
+    setFixedSize(634, 386);
+
+    auto *root = new QVBoxLayout(this);
+    root->setContentsMargins(22, 18, 22, 14);
+    root->setSpacing(12);
+
+    m_search = new SearchBar(QStringLiteral("Search applications..."), this);
+    m_search->setFixedHeight(38);
+    connect(m_search, &SearchBar::textChanged, this, &AppLauncher::rebuildGrid);
+    connect(m_search, &SearchBar::returnPressed, this, [this]() {
+        for (int i = 0; i < m_grid->count(); ++i) {
+            if (auto *btn = qobject_cast<QAbstractButton *>(m_grid->itemAt(i)->widget())) {
+                btn->click();
+                return;
+            }
+        }
+    });
+    root->addWidget(m_search);
+
+    auto *scroll = new QScrollArea(this);
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->viewport()->setStyleSheet(QStringLiteral("background: transparent;"));
+    m_gridContainer = new QWidget(scroll);
+    m_gridContainer->setStyleSheet(QStringLiteral("background: transparent;"));
+    m_grid = new QGridLayout(m_gridContainer);
+    m_grid->setContentsMargins(0, 4, 0, 0);
+    m_grid->setHorizontalSpacing(2);
+    m_grid->setVerticalSpacing(6);
+    m_grid->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    scroll->setWidget(m_gridContainer);
+    root->addWidget(scroll, 1);
+
+    auto *div = new QWidget(this);
+    div->setObjectName(QStringLiteral("launcherDiv"));
+    div->setFixedHeight(1);
+    root->addWidget(div);
+
+    auto *footer = new QHBoxLayout();
+    footer->setSpacing(8);
+
+    auto *avatar = new QLabel(this);
+    avatar->setFixedSize(28, 28);
+    avatar->setAlignment(Qt::AlignCenter);
+    avatar->setObjectName(QStringLiteral("launcherAvatar"));
+    auto *userLbl = new QLabel(qEnvironmentVariable("USER", QStringLiteral("root")), this);
+    userLbl->setFont(Theme::instance().font(TypeRole::LabelLarge));
+
+    auto *lockBtn = new Button(QStringLiteral("Lock"), Button::Tonal, this);
+    lockBtn->setIconName(QStringLiteral("lock"), 15);
+    lockBtn->setMinimumHeight(32);
+    auto *rebootBtn = new IconButton(QStringLiteral("reboot"), 32, 16, IconButton::Standard, this);
+    rebootBtn->setToolTip(QStringLiteral("Restart"));
+    auto *powerBtn = new IconButton(QStringLiteral("power"), 32, 16, IconButton::DangerHover, this);
+    powerBtn->setToolTip(QStringLiteral("Shut down"));
+
+    connect(lockBtn, &QAbstractButton::clicked, this, [this]() { hide(); emit lockRequested(); });
+    connect(rebootBtn, &QAbstractButton::clicked, this, []() {
+        QFile f(QStringLiteral("/tmp/velqi-power-action"));
+        if (f.open(QIODevice::WriteOnly)) f.write("reboot");
+        QProcess::startDetached(QStringLiteral("/sbin/reboot"), {});
+    });
+    connect(powerBtn, &QAbstractButton::clicked, this, []() {
+        QFile f(QStringLiteral("/tmp/velqi-power-action"));
+        if (f.open(QIODevice::WriteOnly)) f.write("poweroff");
+        QProcess::startDetached(QStringLiteral("/sbin/poweroff"), {});
+    });
+
+    footer->addWidget(avatar);
+    footer->addWidget(userLbl);
+    footer->addStretch(1);
+    footer->addWidget(lockBtn);
+    footer->addWidget(rebootBtn);
+    footer->addWidget(powerBtn);
+    root->addLayout(footer);
+
+    connect(&Theme::instance(), &Theme::changed, this, &AppLauncher::applyTheme);
+    reloadApps();
+    applyTheme();
+}
+
+void AppLauncher::reloadApps() {
+    m_entries.clear();
+    QStringList dirs;
+    const QString envDir = qEnvironmentVariable("VELQI_DESKTOP_DIR");
+    if (!envDir.isEmpty()) dirs << envDir;
+    else dirs << QStringLiteral("/usr/share/applications") << QStringLiteral("/usr/local/share/applications");
+
+    QSet<QString> seen;
+    for (const QString &dirPath : dirs) {
+        QDir dir(dirPath);
+        if (!dir.exists()) continue;
+        for (const QString &file : dir.entryList({QStringLiteral("*.desktop")}, QDir::Files, QDir::Name)) {
+            if (seen.contains(file)) continue;
+            QFile f(dir.filePath(file));
+            if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) continue;
+            QTextStream in(&f);
+            bool inEntry = false, noDisplay = false;
+            DesktopEntry e;
+            e.id = file;
+            while (!in.atEnd()) {
+                QString line = in.readLine().trimmed();
+                if (line.startsWith('[')) { inEntry = (line == QStringLiteral("[Desktop Entry]")); continue; }
+                if (!inEntry || line.isEmpty() || line.startsWith('#')) continue;
+                int eq = line.indexOf('=');
+                if (eq <= 0) continue;
+                QString k = line.left(eq).trimmed(), v = line.mid(eq + 1).trimmed();
+                if (k == QStringLiteral("Name") && e.name.isEmpty()) e.name = v;
+                else if (k == QStringLiteral("Comment") && e.comment.isEmpty()) e.comment = v;
+                else if (k == QStringLiteral("Exec")) e.exec = v;
+                else if (k == QStringLiteral("Icon")) e.icon = v;
+                else if (k == QStringLiteral("NoDisplay") && v.compare(QStringLiteral("true"), Qt::CaseInsensitive) == 0) noDisplay = true;
+            }
+            if (!noDisplay && !e.name.isEmpty() && !e.exec.isEmpty()) {
+                seen.insert(file);
+                m_entries.append(e);
+            }
+        }
+    }
+
+    std::sort(m_entries.begin(), m_entries.end(), [](const DesktopEntry &a, const DesktopEntry &b) {
+        return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
+    });
+    rebuildGrid(m_search->text());
+}
+
+void AppLauncher::rebuildGrid(const QString &filter) {
+    while (QLayoutItem *it = m_grid->takeAt(0)) {
+        if (it->widget()) it->widget()->deleteLater();
+        delete it;
+    }
+    const QString q = filter.trimmed();
+    int col = 0, row = 0;
+    const int cols = 6;
+    for (const auto &e : m_entries) {
+        if (!q.isEmpty() && !e.name.contains(q, Qt::CaseInsensitive) && !e.comment.contains(q, Qt::CaseInsensitive))
+            continue;
+        auto *tile = new LauncherIconTile(e.icon.isEmpty() ? e.id : e.icon, e.name, m_gridContainer);
+        tile->setToolTip(e.comment.isEmpty() ? e.name : e.comment);
+        QString cmd = e.exec;
+        connect(tile, &QAbstractButton::clicked, this, [this, cmd]() {
+            hide();
+            launchCommand(cmd);
+            emit appLaunched();
+        });
+        m_grid->addWidget(tile, row, col);
+        if (++col >= cols) { col = 0; ++row; }
+    }
+}
+
+void AppLauncher::applyTheme() {
+    const auto &p = Theme::instance().palette();
+    if (auto *div = findChild<QWidget *>(QStringLiteral("launcherDiv")))
+        div->setStyleSheet(QStringLiteral("background: %1;").arg(p.outlineVariant.name()));
+    if (auto *av = findChild<QLabel *>(QStringLiteral("launcherAvatar"))) {
+        av->setPixmap(Icon::pixmap(QStringLiteral("user"), 16, p.onSurfaceVariant));
+        av->setStyleSheet(QStringLiteral("background: %1; border-radius: 14px;").arg(p.surfaceContainerHigh.name()));
+    }
+    update();
+}
+
+void AppLauncher::popupAt(const QRect &screenGeom) {
+    int w = qMin(634, screenGeom.width() - 28);
+    int h = qMin(386, screenGeom.height() - 78);
+    setFixedSize(w, h);
+    move(screenGeom.x() + 12, screenGeom.y() + screenGeom.height() - h - 62);
+    m_search->clear();
+    show();
+    raise();
+    activateWindow();
+    m_search->lineEdit()->setFocus();
+}
+
+void AppLauncher::resizeEvent(QResizeEvent *e) { QWidget::resizeEvent(e); applyRoundedMask(this, 16); }
+void AppLauncher::keyPressEvent(QKeyEvent *e) { if (e->key() == Qt::Key_Escape) { hide(); return; } QWidget::keyPressEvent(e); }
+
+void AppLauncher::paintEvent(QPaintEvent *) {
+    QPainter pt(this);
+    pt.setRenderHint(QPainter::Antialiasing, true);
+    const auto &p = Theme::instance().palette();
+    pt.fillRect(rect(), p.surfaceContainer);
+    QPainterPath path;
+    path.addRoundedRect(QRectF(rect()).adjusted(0.75, 0.75, -0.75, -0.75), 16, 16);
+    pt.setPen(QPen(p.outlineVariant, 1.0));
+    pt.drawPath(path);
+}
+
+// ============================================================
+// QuickSettingsPanel
+// ============================================================
+QuickSettingsPanel::QuickSettingsPanel(QWidget *parent)
+    : QWidget(parent, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint) {
+    setFixedWidth(356);
+
+    auto *root = new QVBoxLayout(this);
+    root->setContentsMargins(16, 14, 16, 16);
+    root->setSpacing(12);
+
+    // Top Header: user + quick icons
+    auto *top = new QHBoxLayout();
+    top->setSpacing(6);
+    auto *userLbl = new QLabel(qEnvironmentVariable("USER", QStringLiteral("root")), this);
+    userLbl->setFont(Theme::instance().font(TypeRole::LabelLarge));
+    auto *lockBtn = new IconButton(QStringLiteral("lock"), 32, 16, IconButton::Standard, this);
+    lockBtn->setToolTip(QStringLiteral("Lock screen"));
+    auto *settingsBtn = new IconButton(QStringLiteral("settings"), 32, 16, IconButton::Standard, this);
+    settingsBtn->setToolTip(QStringLiteral("Settings"));
+    auto *powerBtn = new IconButton(QStringLiteral("power"), 32, 16, IconButton::DangerHover, this);
+    powerBtn->setToolTip(QStringLiteral("Shut down"));
+    connect(lockBtn, &QAbstractButton::clicked, this, [this]() { hide(); emit lockRequested(); });
+    connect(settingsBtn, &QAbstractButton::clicked, this, [this]() { hide(); emit openSettingsRequested(); });
+    connect(powerBtn, &QAbstractButton::clicked, this, []() {
+        QProcess::startDetached(QStringLiteral("/sbin/poweroff"), {});
+    });
+    top->addWidget(userLbl);
+    top->addStretch(1);
+    top->addWidget(lockBtn);
+    top->addWidget(settingsBtn);
+    top->addWidget(powerBtn);
+    root->addLayout(top);
+
+    // 2x2 Feature Tile Grid
+    auto *grid = new QGridLayout();
+    grid->setSpacing(8);
+    m_netTile  = new QuickFeatureTile(QStringLiteral("network"), QStringLiteral("Network"), QStringLiteral("Connected"), this);
+    m_darkTile = new QuickFeatureTile(QStringLiteral("moon"), QStringLiteral("Appearance"), QStringLiteral("Dark"), this);
+    m_dndTile  = new QuickFeatureTile(QStringLiteral("dnd"), QStringLiteral("Do Not Disturb"), QStringLiteral("Off"), this);
+    m_dispTile = new QuickFeatureTile(QStringLiteral("display"), QStringLiteral("Display"), QStringLiteral("Auto"), this);
+    grid->addWidget(m_netTile, 0, 0);
+    grid->addWidget(m_darkTile, 0, 1);
+    grid->addWidget(m_dndTile, 1, 0);
+    grid->addWidget(m_dispTile, 1, 1);
+    root->addLayout(grid);
+
+    // Expandable Display Resolution Drawer
+    m_dispDrawer = new QWidget(this);
+    auto *dlay = new QHBoxLayout(m_dispDrawer);
+    dlay->setContentsMargins(2, 0, 2, 0);
+    dlay->setSpacing(8);
+    auto *resLbl = new QLabel(QStringLiteral("Resolution"), m_dispDrawer);
+    m_resCombo = new QComboBox(m_dispDrawer);
+    dlay->addWidget(resLbl);
+    dlay->addWidget(m_resCombo, 1);
+    m_dispDrawer->hide();
+    root->addWidget(m_dispDrawer);
+
+    connect(m_dispTile, &QAbstractButton::clicked, this, [this]() {
+        bool vis = !m_dispDrawer->isVisible();
+        m_dispDrawer->setVisible(vis);
+        m_dispTile->setActive(vis);
+        adjustSize();
+        QScreen *scr = QApplication::primaryScreen();
+        if (scr) {
+            QRect sg = scr->geometry();
+            move(sg.x() + sg.width() - width() - 12, sg.y() + sg.height() - height() - 62);
+        }
+        applyRoundedMask(this, 16);
+    });
+    connect(m_resCombo, &QComboBox::currentTextChanged, this, [this](const QString &mode) {
+        if (m_updatingUi || mode.isEmpty()) return;
+        QProcess::startDetached(QStringLiteral("xrandr"), {QStringLiteral("-s"), mode});
+        m_dispTile->setSubtitle(mode);
+    });
+
+    connect(m_netTile, &QAbstractButton::clicked, this, [this]() { hide(); emit openSettingsRequested(); });
+    connect(m_darkTile, &QAbstractButton::clicked, this, [this]() {
+        bool next = !Theme::instance().isDark();
+        Theme::instance().setDark(next, true);
+        m_darkTile->setActive(next);
+        m_darkTile->setIconName(next ? QStringLiteral("moon") : QStringLiteral("sun"));
+        m_darkTile->setSubtitle(next ? QStringLiteral("Dark") : QStringLiteral("Light"));
+    });
+    connect(m_dndTile, &QAbstractButton::clicked, this, [this]() {
+        m_dnd = !m_dnd;
+        m_dndTile->setActive(m_dnd);
+        m_dndTile->setSubtitle(m_dnd ? QStringLiteral("On") : QStringLiteral("Off"));
+        emit dndChanged(m_dnd);
+    });
+
+    // Precision Volume Slider Row
+    auto *volRow = new QHBoxLayout();
+    volRow->setSpacing(10);
+    m_muteBtn = new IconButton(QStringLiteral("volume"), 30, 17, IconButton::Standard, this);
+    m_volSlider = new Slider(this);
+    m_volSlider->setRange(0, 100);
+    m_volPct = new QLabel(QStringLiteral("80%"), this);
+    m_volPct->setFixedWidth(36);
+    m_volPct->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    m_volPct->setFont(Theme::instance().font(TypeRole::LabelMedium));
+    volRow->addWidget(m_muteBtn);
+    volRow->addWidget(m_volSlider, 1);
+    volRow->addWidget(m_volPct);
+    root->addLayout(volRow);
+
+    connect(m_muteBtn, &QAbstractButton::clicked, this, &QuickSettingsPanel::toggleAlsaMute);
+    connect(m_volSlider, &Slider::valueChanged, this, [this](int v) {
+        m_volPct->setText(QString::number(v) + '%');
+        if (!m_updatingUi) setAlsaVolume(v);
+    });
+
+    // Curated Accent & Dynamic Wallpaper Color Strip
+    auto *colorRow = new QHBoxLayout();
+    colorRow->setSpacing(6);
+    m_autoChip = new Chip(QStringLiteral("Auto"), true, this);
+    m_autoChip->setToolTip(QStringLiteral("Match wallpaper color"));
+    connect(m_autoChip, &QAbstractButton::clicked, this, [this]() {
+        Theme::instance().setDynamicColor(true, true);
+        m_autoChip->setChecked(true);
+    });
+    colorRow->addWidget(m_autoChip);
+    colorRow->addStretch(1);
+
+    for (const auto &preset : Theme::curatedAccents()) {
+        auto *dot = new QPushButton(this);
+        dot->setFixedSize(20, 20);
+        dot->setCursor(Qt::PointingHandCursor);
+        dot->setToolTip(preset.name);
+        dot->setStyleSheet(QStringLiteral(
+            "QPushButton { background: %1; border: 1.5px solid rgba(255,255,255,0.28); border-radius: 10px; }"
+            "QPushButton:hover { border-color: #FFFFFF; }"
+        ).arg(preset.hex));
+        QString hex = preset.hex;
+        connect(dot, &QPushButton::clicked, this, [this, hex]() {
+            Theme::instance().setSeed(hex, true);
+            m_autoChip->setChecked(false);
+        });
+        colorRow->addWidget(dot);
+    }
+    root->addLayout(colorRow);
+
+    connect(&Theme::instance(), &Theme::changed, this, [this]() {
+        m_autoChip->setChecked(Theme::instance().isDynamicColor());
+        update();
+    });
+}
+
+void QuickSettingsPanel::refreshResolutions() {
+    QScreen *scr = QApplication::primaryScreen();
+    if (scr) {
+        m_dispTile->setSubtitle(QStringLiteral("%1×%2").arg(scr->size().width()).arg(scr->size().height()));
+    }
+    auto *p = new QProcess(this);
+    connect(p, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, p](int, QProcess::ExitStatus) {
+        m_updatingUi = true;
+        m_resCombo->clear();
+        const QString out = QString::fromUtf8(p->readAllStandardOutput());
+        QRegularExpression rx(QStringLiteral("^\\s+(\\d+x\\d+)\\s+.*$"), QRegularExpression::MultilineOption);
+        QString current;
+        auto it = rx.globalMatch(out);
+        QStringList seen;
+        while (it.hasNext()) {
+            auto m = it.next();
+            QString mode = m.captured(1);
+            if (!seen.contains(mode)) {
+                seen.append(mode);
+                m_resCombo->addItem(mode);
+            }
+            if (m.captured(0).contains('*')) current = mode;
+        }
+        if (!current.isEmpty()) {
+            m_resCombo->setCurrentText(current);
+            m_dispTile->setSubtitle(current);
+        }
+        m_updatingUi = false;
+        p->deleteLater();
+    });
+    p->start(QStringLiteral("xrandr"), {QStringLiteral("--query")});
+}
+
+void QuickSettingsPanel::refreshSystemState() {
+    m_updatingUi = true;
+    const bool dark = Theme::instance().isDark();
+    m_darkTile->setActive(dark);
+    m_darkTile->setIconName(dark ? QStringLiteral("moon") : QStringLiteral("sun"));
+    m_darkTile->setSubtitle(dark ? QStringLiteral("Dark") : QStringLiteral("Light"));
+    m_autoChip->setChecked(Theme::instance().isDynamicColor());
+
+    // Instant in-process IPv4 lookup without spawning `ip` subprocess
+    QString foundIp;
+    for (const QNetworkInterface &iface : QNetworkInterface::allInterfaces()) {
+        if (iface.flags().testFlag(QNetworkInterface::IsLoopBack) ||
+            !iface.flags().testFlag(QNetworkInterface::IsUp))
+            continue;
+        for (const QNetworkAddressEntry &entry : iface.addressEntries()) {
+            if (entry.ip().protocol() == QAbstractSocket::IPv4Protocol) {
+                foundIp = entry.ip().toString();
+                break;
+            }
+        }
+        if (!foundIp.isEmpty()) break;
+    }
+    m_netTile->setActive(!foundIp.isEmpty());
+    m_netTile->setSubtitle(foundIp.isEmpty() ? QStringLiteral("Offline") : foundIp);
+    m_updatingUi = false;
+
+    // Async ALSA volume query
+    auto *am = new QProcess(this);
+    connect(am, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, am](int, QProcess::ExitStatus) {
+        const QString out = QString::fromUtf8(am->readAllStandardOutput());
+        int vol = 75;
+        bool muted = false;
+        QRegularExpression rx(QStringLiteral("\\[(\\d+)%\\]"));
+        auto m = rx.match(out);
+        if (m.hasMatch()) vol = m.captured(1).toInt();
+        muted = out.contains(QStringLiteral("[off]"));
+        m_updatingUi = true;
+        m_muted = muted;
+        m_volSlider->setValue(vol);
+        m_volPct->setText(QString::number(vol) + '%');
+        m_muteBtn->setIconName(m_muted ? QStringLiteral("volume-mute") : QStringLiteral("volume"));
+        m_updatingUi = false;
+        am->deleteLater();
+    });
+    am->start(QStringLiteral("amixer"), {QStringLiteral("get"), QStringLiteral("Master")});
+
+    refreshResolutions();
+}
+
+void QuickSettingsPanel::setAlsaVolume(int pct) {
+    QProcess::startDetached(QStringLiteral("amixer"), {QStringLiteral("-q"), QStringLiteral("sset"),
+                            QStringLiteral("Master"), QString::number(pct) + QStringLiteral("%"), QStringLiteral("unmute")});
+    m_muted = false;
+    m_muteBtn->setIconName(QStringLiteral("volume"));
+}
+
+void QuickSettingsPanel::toggleAlsaMute() {
+    m_muted = !m_muted;
+    QProcess::startDetached(QStringLiteral("amixer"), {QStringLiteral("-q"), QStringLiteral("sset"),
+                            QStringLiteral("Master"), m_muted ? QStringLiteral("mute") : QStringLiteral("unmute")});
+    m_muteBtn->setIconName(m_muted ? QStringLiteral("volume-mute") : QStringLiteral("volume"));
+}
+
+void QuickSettingsPanel::popupAt(const QRect &screenGeom) {
+    refreshSystemState();
+    adjustSize();
+    move(screenGeom.x() + screenGeom.width() - width() - 12,
+         screenGeom.y() + screenGeom.height() - height() - 62);
+    applyRoundedMask(this, 16);
+    show();
+    raise();
+    activateWindow();
+}
+
+void QuickSettingsPanel::resizeEvent(QResizeEvent *e) { QWidget::resizeEvent(e); applyRoundedMask(this, 16); }
+
+void QuickSettingsPanel::paintEvent(QPaintEvent *) {
+    QPainter pt(this);
+    pt.setRenderHint(QPainter::Antialiasing, true);
+    const auto &p = Theme::instance().palette();
+    pt.fillRect(rect(), p.surfaceContainer);
+    QPainterPath path;
+    path.addRoundedRect(QRectF(rect()).adjusted(0.75, 0.75, -0.75, -0.75), 16, 16);
+    pt.setPen(QPen(p.outlineVariant, 1.0));
+    pt.drawPath(path);
+}
+
+// ============================================================
+// NotificationCenter
+// ============================================================
+NotificationCenter::NotificationCenter(QWidget *parent)
+    : QWidget(parent, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint) {
+    setFixedSize(348, 392);
+
+    auto *root = new QVBoxLayout(this);
+    root->setContentsMargins(18, 16, 18, 16);
+    root->setSpacing(10);
+
+    auto *hdr = new QHBoxLayout();
+    auto *title = new QLabel(QStringLiteral("Notifications"), this);
+    title->setFont(Theme::instance().font(TypeRole::TitleLarge));
+    auto *clearBtn = new Button(QStringLiteral("Clear all"), Button::Text, this);
+    clearBtn->setMinimumHeight(30);
+    connect(clearBtn, &QAbstractButton::clicked, this, [this]() {
+        m_items.clear();
+        rebuildList();
+        emit countChanged(0);
+    });
+    hdr->addWidget(title);
+    hdr->addStretch(1);
+    hdr->addWidget(clearBtn);
+    root->addLayout(hdr);
+
+    auto *scroll = new QScrollArea(this);
+    scroll->setWidgetResizable(true);
+    scroll->viewport()->setStyleSheet(QStringLiteral("background: transparent;"));
+    auto *host = new QWidget(scroll);
+    host->setStyleSheet(QStringLiteral("background: transparent;"));
+    m_listLayout = new QVBoxLayout(host);
+    m_listLayout->setContentsMargins(0, 0, 0, 0);
+    m_listLayout->setSpacing(8);
+    m_listLayout->setAlignment(Qt::AlignTop);
+    scroll->setWidget(host);
+    root->addWidget(scroll, 1);
+
+    m_emptyLabel = new QLabel(QStringLiteral("No notifications"), this);
+    m_emptyLabel->setAlignment(Qt::AlignCenter);
+    m_emptyLabel->setFont(Theme::instance().font(TypeRole::BodyMedium));
+    root->addWidget(m_emptyLabel);
+
+    connect(&Theme::instance(), &Theme::changed, this, &NotificationCenter::rebuildList);
+    rebuildList();
+}
+
+void NotificationCenter::setDoNotDisturb(bool on) { m_dnd = on; }
+
+void NotificationCenter::addNotification(const NotificationItem &item) {
+    m_items.prepend(item);
+    while (m_items.size() > 30) m_items.removeLast();
+    rebuildList();
+    emit countChanged(m_items.size());
+}
+
+void NotificationCenter::rebuildList() {
+    while (QLayoutItem *it = m_listLayout->takeAt(0)) {
+        if (it->widget()) it->widget()->deleteLater();
+        delete it;
+    }
+    const auto &p = Theme::instance().palette();
+    m_emptyLabel->setStyleSheet(QStringLiteral("color: %1; padding: 36px; background: transparent;").arg(p.onSurfaceVariant.name()));
+    m_emptyLabel->setVisible(m_items.isEmpty());
+
+    for (const auto &n : m_items) {
+        auto *row = new Surface(Surface::High, 11, this);
+        auto *cl = new QHBoxLayout(row);
+        cl->setContentsMargins(12, 10, 10, 10);
+        cl->setSpacing(10);
+
+        auto *ic = new QLabel(row);
+        ic->setFixedSize(30, 30);
+        ic->setAlignment(Qt::AlignCenter);
+        ic->setPixmap(Icon::pixmap(n.icon.isEmpty() ? QStringLiteral("bell") : n.icon, 16, p.onPrimaryContainer));
+        ic->setStyleSheet(QStringLiteral("background: %1; border-radius: 8px;").arg(p.primaryContainer.name()));
+        cl->addWidget(ic, 0, Qt::AlignTop);
+
+        auto *col = new QVBoxLayout();
+        col->setSpacing(2);
+        auto *meta = new QLabel(QStringLiteral("%1  ·  %2").arg(n.app, n.time.toString(QStringLiteral("HH:mm"))), row);
+        meta->setFont(Theme::instance().font(TypeRole::LabelMedium));
+        meta->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(p.onSurfaceVariant.name()));
+        auto *t = new QLabel(n.title, row);
+        t->setFont(Theme::instance().font(TypeRole::TitleMedium));
+        t->setWordWrap(true);
+        t->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(p.onSurface.name()));
+        col->addWidget(meta);
+        col->addWidget(t);
+        if (!n.body.isEmpty()) {
+            auto *b = new QLabel(n.body, row);
+            b->setWordWrap(true);
+            b->setStyleSheet(QStringLiteral("color: %1; font-size: 12px; background: transparent;").arg(p.onSurfaceVariant.name()));
+            col->addWidget(b);
+        }
+        cl->addLayout(col, 1);
+
+        auto *dismiss = new IconButton(QStringLiteral("close"), 24, 12, IconButton::Standard, row);
+        int nid = n.id;
+        connect(dismiss, &QAbstractButton::clicked, this, [this, nid]() {
+            for (int i = 0; i < m_items.size(); ++i) {
+                if (m_items[i].id == nid) { m_items.removeAt(i); break; }
+            }
+            rebuildList();
+            emit countChanged(m_items.size());
+        });
+        cl->addWidget(dismiss, 0, Qt::AlignTop);
+        m_listLayout->addWidget(row);
+    }
+    update();
+}
+
+void NotificationCenter::popupAt(const QRect &screenGeom) {
+    move(screenGeom.x() + screenGeom.width() - width() - 12,
+         screenGeom.y() + screenGeom.height() - height() - 62);
+    show();
+    raise();
+    activateWindow();
+}
+
+void NotificationCenter::resizeEvent(QResizeEvent *e) { QWidget::resizeEvent(e); applyRoundedMask(this, 16); }
+
+void NotificationCenter::paintEvent(QPaintEvent *) {
+    QPainter pt(this);
+    pt.setRenderHint(QPainter::Antialiasing, true);
+    const auto &p = Theme::instance().palette();
+    pt.fillRect(rect(), p.surfaceContainer);
+    QPainterPath path;
+    path.addRoundedRect(QRectF(rect()).adjusted(0.75, 0.75, -0.75, -0.75), 16, 16);
+    pt.setPen(QPen(p.outlineVariant, 1.0));
+    pt.drawPath(path);
+}
+
+// ============================================================
+// ToastPopup
+// ============================================================
+ToastPopup::ToastPopup(const NotificationItem &item, const QRect &screenGeom, QWidget *parent)
+    : QWidget(parent, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus) {
+    setAttribute(Qt::WA_DeleteOnClose);
+    setFixedWidth(332);
+    setCursor(Qt::PointingHandCursor);
+
+    const auto &p = Theme::instance().palette();
+    auto *lay = new QHBoxLayout(this);
+    lay->setContentsMargins(14, 12, 14, 12);
+    lay->setSpacing(11);
+
+    auto *ic = new QLabel(this);
+    ic->setFixedSize(34, 34);
+    ic->setAlignment(Qt::AlignCenter);
+    ic->setPixmap(Icon::pixmap(item.icon.isEmpty() ? QStringLiteral("bell") : item.icon, 17, p.onPrimaryContainer));
+    ic->setStyleSheet(QStringLiteral("background: %1; border-radius: 9px;").arg(p.primaryContainer.name()));
+    lay->addWidget(ic, 0, Qt::AlignTop);
+
+    auto *col = new QVBoxLayout();
+    col->setSpacing(2);
+    auto *appLbl = new QLabel(item.app, this);
+    appLbl->setFont(Theme::instance().font(TypeRole::LabelMedium));
+    appLbl->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(p.onSurfaceVariant.name()));
+    auto *t = new QLabel(item.title, this);
+    t->setFont(Theme::instance().font(TypeRole::TitleMedium));
+    t->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(p.onSurface.name()));
+    col->addWidget(appLbl);
+    col->addWidget(t);
+    if (!item.body.isEmpty()) {
+        auto *b = new QLabel(item.body, this);
+        b->setWordWrap(true);
+        b->setStyleSheet(QStringLiteral("color: %1; font-size: 12px; background: transparent;").arg(p.onSurfaceVariant.name()));
+        col->addWidget(b);
+    }
+    lay->addLayout(col, 1);
+
+    adjustSize();
+    int tx = screenGeom.x() + screenGeom.width() - width() - 16;
+    int ty = screenGeom.y() + 16;
+    const auto &ps = Performance::instance().settings();
+    if (ps.animationsEnabled) {
+        move(tx, ty - 20);
+        show();
+        auto *anim = new QPropertyAnimation(this, "pos", this);
+        anim->setDuration(qMax(80, ps.animationDurationMs));
+        anim->setStartValue(QPoint(tx, ty - 20));
+        anim->setEndValue(QPoint(tx, ty));
+        anim->setEasingCurve(QEasingCurve::OutCubic);
+        anim->start(QAbstractAnimation::DeleteWhenStopped);
+    } else {
+        move(tx, ty);
+        show();
+    }
+
+    QTimer::singleShot(4500, this, &QWidget::close);
+}
+
+void ToastPopup::resizeEvent(QResizeEvent *e) { QWidget::resizeEvent(e); applyRoundedMask(this, 14); }
+void ToastPopup::mousePressEvent(QMouseEvent *) { close(); }
+
+void ToastPopup::paintEvent(QPaintEvent *) {
+    QPainter pt(this);
+    pt.setRenderHint(QPainter::Antialiasing, Performance::instance().settings().antialiasing);
+    const auto &p = Theme::instance().palette();
+    pt.fillRect(rect(), p.surfaceContainer);
+    QPainterPath path;
+    path.addRoundedRect(QRectF(rect()).adjusted(0.75, 0.75, -0.75, -0.75), 14, 14);
+    pt.setPen(QPen(p.outlineVariant, 1.0));
+    pt.drawPath(path);
+}
+
+// ============================================================
+// VelqiShelf (Restrained ChromeOS-inspired Bottom Shelf)
+// ============================================================
+VelqiShelf::VelqiShelf(QWidget *parent)
+    : QWidget(parent, Qt::Window | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint) {
+    setFixedHeight(52);
+
+    auto *lay = new QHBoxLayout(this);
+    lay->setContentsMargins(10, 4, 10, 4);
+    lay->setSpacing(6);
+
+    // Left: Minimalist Velqi V-mark launcher button
+    m_launcherBtn = new IconButton(QStringLiteral("velqi-logo"), 38, 20, IconButton::Standard, this);
+    m_launcherBtn->setToolTip(QStringLiteral("Applications"));
+    connect(m_launcherBtn, &QAbstractButton::clicked, this, &VelqiShelf::toggleLauncher);
+    lay->addWidget(m_launcherBtn);
+
+    lay->addStretch(1);
+
+    // Center: Pinned + Running Flat-Silhouette App Icons
+    m_appsHost = new QWidget(this);
+    m_appsLayout = new QHBoxLayout(m_appsHost);
+    m_appsLayout->setContentsMargins(0, 0, 0, 0);
+    m_appsLayout->setSpacing(6);
+    lay->addWidget(m_appsHost);
+
+    lay->addStretch(1);
+
+    // Right: Restrained Integrated Status Cluster
+    m_dateBtn = new QPushButton(this);
+    m_dateBtn->setCursor(Qt::PointingHandCursor);
+    m_dateBtn->setFixedHeight(34);
+    connect(m_dateBtn, &QPushButton::clicked, this, &VelqiShelf::toggleNotifications);
+    lay->addWidget(m_dateBtn);
+
+    m_statusBtn = new QPushButton(this);
+    m_statusBtn->setCursor(Qt::PointingHandCursor);
+    m_statusBtn->setFixedSize(114, 34);
+    auto *slay = new QHBoxLayout(m_statusBtn);
+    slay->setContentsMargins(12, 0, 12, 0);
+    slay->setSpacing(8);
+    m_netIcon = new QLabel(m_statusBtn);
+    m_netIcon->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_netIcon->setStyleSheet(QStringLiteral("background: transparent;"));
+    m_volIcon = new QLabel(m_statusBtn);
+    m_volIcon->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_volIcon->setStyleSheet(QStringLiteral("background: transparent;"));
+    m_clockLbl = new QLabel(m_statusBtn);
+    m_clockLbl->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_clockLbl->setFont(Theme::instance().font(TypeRole::LabelLarge));
+    slay->addWidget(m_netIcon);
+    slay->addWidget(m_volIcon);
+    slay->addWidget(m_clockLbl);
+    connect(m_statusBtn, &QPushButton::clicked, this, &VelqiShelf::toggleQuickSettings);
+    lay->addWidget(m_statusBtn);
+
+    m_notifBtn = new QPushButton(this);
+    m_notifBtn->setCursor(Qt::PointingHandCursor);
+    m_notifBtn->setFixedSize(34, 34);
+    connect(m_notifBtn, &QPushButton::clicked, this, &VelqiShelf::toggleNotifications);
+    lay->addWidget(m_notifBtn);
+
+    // Event-driven X11 window list updates + low-frequency adaptive fallback poll
+    m_debounceTimer.setSingleShot(true);
+    connect(&m_debounceTimer, &QTimer::timeout, this, &VelqiShelf::refreshWindows);
+
+    X11Helper::subscribeRootWindowEvents();
+    m_x11Filter = new ShelfX11EventFilter([this]() {
+        if (!m_debounceTimer.isActive())
+            m_debounceTimer.start(35);
+    });
+    if (qApp) qApp->installNativeEventFilter(m_x11Filter);
+
+    connect(&m_pollTimer, &QTimer::timeout, this, &VelqiShelf::refreshWindows);
+    m_clockTimer.setSingleShot(true);
+    connect(&m_clockTimer, &QTimer::timeout, this, &VelqiShelf::updateClockText);
+
+    connect(&Theme::instance(), &Theme::changed, this, [this]() {
+        m_lastWindows.clear();
+        applyShelfStyle();
+        updateClockText();
+        refreshWindows();
+        update();
+    });
+    connect(&Performance::instance(), &Performance::changed, this, &VelqiShelf::applyPerformanceSettings);
+
+    applyPerformanceSettings();
+    applyShelfStyle();
+    updateClockText();
+    refreshWindows();
+}
+
+void VelqiShelf::applyPerformanceSettings() {
+    m_pollTimer.start(Performance::instance().settings().shellFallbackPollMs);
+}
+
+void VelqiShelf::reposition(const QRect &screenGeom) {
+    setGeometry(screenGeom.x(), screenGeom.y() + screenGeom.height() - height(),
+                screenGeom.width(), height());
+    X11Helper::setDockWindow(this, height(), screenGeom.x(), screenGeom.x() + screenGeom.width());
+}
+
+void VelqiShelf::setNotificationCount(int count) { m_notifCount = count; applyShelfStyle(); }
+void VelqiShelf::setLauncherOpen(bool open) { m_launcherBtn->setActive(open); }
+void VelqiShelf::setQuickSettingsOpen(bool open) { m_quickOpen = open; applyShelfStyle(); }
+void VelqiShelf::setNotifsOpen(bool open) { m_notifsOpen = open; applyShelfStyle(); }
+
+QString VelqiShelf::keyForWindow(const XWindowInfo &w) const {
+    const QString c = w.wmClass.toLower();
+    if (c.contains("files"))    return QStringLiteral("files");
+    if (c.contains("settings")) return QStringLiteral("settings");
+    if (c.contains("terminal")) return QStringLiteral("terminal");
+    if (c.contains("store"))    return QStringLiteral("store");
+    if (c.contains("sysmon"))   return QStringLiteral("sysmon");
+    if (c.contains("notes"))    return QStringLiteral("notes");
+    if (c.contains("gallery"))  return QStringLiteral("gallery");
+    if (c.contains("calc"))     return QStringLiteral("calc");
+    if (c.contains("clock"))    return QStringLiteral("clock");
+    if (c.contains("archive"))  return QStringLiteral("archive");
+    if (c.contains("updates"))  return QStringLiteral("updates");
+    return c.isEmpty() ? QStringLiteral("velqi") : c;
+}
+
+void VelqiShelf::refreshWindows() {
+    auto wins = X11Helper::listWindows();
+    bool same = (wins.size() == m_lastWindows.size());
+    if (same) {
+        for (int i = 0; i < wins.size(); ++i) {
+            if (wins[i].wid != m_lastWindows[i].wid || wins[i].active != m_lastWindows[i].active) {
+                same = false; break;
+            }
+        }
+    }
+    if (same && m_appsLayout->count() > 0) return;
+    m_lastWindows = wins;
+
+    while (QLayoutItem *it = m_appsLayout->takeAt(0)) {
+        if (it->widget()) it->widget()->deleteLater();
+        delete it;
+    }
+
+    struct Pinned { QString key; QString name; QString cmd; };
+    const QList<Pinned> pinned = {
+        {QStringLiteral("files"),    QStringLiteral("Files"),          QStringLiteral("velqi-files")},
+        {QStringLiteral("terminal"), QStringLiteral("Terminal"),       QStringLiteral("velqi-terminal")},
+        {QStringLiteral("store"),    QStringLiteral("Store"),          QStringLiteral("velqi-store")},
+        {QStringLiteral("notes"),    QStringLiteral("Notes"),          QStringLiteral("velqi-notes")},
+        {QStringLiteral("gallery"),  QStringLiteral("Gallery"),        QStringLiteral("velqi-gallery")},
+        {QStringLiteral("sysmon"),   QStringLiteral("System Monitor"), QStringLiteral("velqi-sysmon")},
+        {QStringLiteral("settings"), QStringLiteral("Settings"),       QStringLiteral("velqi-settings")}
+    };
+
+    QSet<uint64_t> matchedWids;
+    for (const auto &pin : pinned) {
+        uint64_t foundWid = 0;
+        bool isActive = false;
+        for (const auto &w : wins) {
+            if (keyForWindow(w) == pin.key) {
+                foundWid = w.wid;
+                isActive = isActive || w.active;
+                matchedWids.insert(w.wid);
+            }
+        }
+        auto *btn = new ShelfAppButton(pin.key, pin.name, m_appsHost);
+        btn->setRunningState(foundWid != 0, isActive);
+        QString cmd = pin.cmd;
+        connect(btn, &QAbstractButton::clicked, this, [foundWid, isActive, cmd]() {
+            if (foundWid != 0) X11Helper::activateOrToggleWindow(foundWid, isActive);
+            else launchCommand(cmd);
+        });
+        m_appsLayout->addWidget(btn);
+    }
+
+    for (const auto &w : wins) {
+        if (matchedWids.contains(w.wid)) continue;
+        QString key = keyForWindow(w);
+        auto *btn = new ShelfAppButton(key, w.title, m_appsHost);
+        btn->setRunningState(true, w.active);
+        uint64_t wid = w.wid;
+        bool act = w.active;
+        connect(btn, &QAbstractButton::clicked, this, [wid, act]() {
+            X11Helper::activateOrToggleWindow(wid, act);
+        });
+        m_appsLayout->addWidget(btn);
+    }
+}
+
+void VelqiShelf::applyShelfStyle() {
+    const auto &p = Theme::instance().palette();
+
+    m_dateBtn->setStyleSheet(QStringLiteral(
+        "QPushButton { background: transparent; color: %1; border: none; border-radius: 9px; padding: 0 11px; font-weight: 500; font-size: 13px; }"
+        "QPushButton:hover { background: %2; }"
+    ).arg(p.onSurface.name(), p.surfaceContainerHigh.name()));
+
+    const QColor stBg = m_quickOpen ? p.primaryContainer : p.surfaceContainerHigh;
+    const QColor stFg = m_quickOpen ? p.onPrimaryContainer : p.onSurface;
+    m_statusBtn->setStyleSheet(QStringLiteral(
+        "QPushButton { background: %1; border: none; border-radius: 9px; }"
+        "QPushButton:hover { background: %2; }"
+    ).arg(stBg.name(), Theme::blend(stBg, stFg, 0.08).name()));
+    m_netIcon->setPixmap(Icon::pixmap(QStringLiteral("network"), 16, stFg));
+    m_volIcon->setPixmap(Icon::pixmap(QStringLiteral("volume"), 16, stFg));
+    m_clockLbl->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(stFg.name()));
+
+    if (m_notifCount > 0) {
+        m_notifBtn->setIcon(QIcon());
+        m_notifBtn->setText(QString::number(m_notifCount));
+        m_notifBtn->setStyleSheet(QStringLiteral(
+            "QPushButton { background: %1; color: %2; border: none; border-radius: 9px; font-weight: 600; font-size: 12px; }"
+        ).arg(p.primaryContainer.name(), p.onPrimaryContainer.name()));
+    } else {
+        m_notifBtn->setText(QString());
+        const QColor nBg = m_notifsOpen ? p.primaryContainer : Qt::transparent;
+        const QColor nFg = m_notifsOpen ? p.onPrimaryContainer : p.onSurfaceVariant;
+        m_notifBtn->setIcon(Icon::load(QStringLiteral("bell"), 17, nFg));
+        m_notifBtn->setIconSize(QSize(17, 17));
+        m_notifBtn->setStyleSheet(QStringLiteral(
+            "QPushButton { background: %1; border: none; border-radius: 9px; }"
+            "QPushButton:hover { background: %2; }"
+        ).arg(nBg.alpha() == 0 ? QStringLiteral("transparent") : nBg.name(), p.surfaceContainerHigh.name()));
+    }
+}
+
+void VelqiShelf::updateClockText() {
+    const auto now = QDateTime::currentDateTime();
+    const QString dateStr = now.toString(QStringLiteral("ddd, MMM d"));
+    const QString timeStr = now.toString(QStringLiteral("HH:mm"));
+    if (dateStr != m_lastDateStr) {
+        m_lastDateStr = dateStr;
+        m_dateBtn->setText(dateStr);
+    }
+    if (timeStr != m_lastTimeStr) {
+        m_lastTimeStr = timeStr;
+        m_clockLbl->setText(timeStr);
+    }
+    // Wake cleanly at the start of the next minute instead of waking every second
+    const int msToNextMin = qMax(1000, (60 - now.time().second()) * 1000 - now.time().msec() + 150);
+    m_clockTimer.start(msToNextMin);
+}
+
+void VelqiShelf::paintEvent(QPaintEvent *) {
+    QPainter pt(this);
+    const auto &p = Theme::instance().palette();
+    pt.fillRect(rect(), p.surfaceContainerLow);
+    pt.fillRect(0, 0, width(), 1, p.outlineVariant);
+}
+
+// ============================================================
+// ShellController (Lazy-loads popups on first use for fast boot & low RAM)
+// ============================================================
+ShellController::ShellController(QObject *parent) : QObject(parent) {}
+
+QRect ShellController::screenRect() const {
+    QScreen *scr = QApplication::primaryScreen();
+    return scr ? scr->geometry() : QRect(0, 0, 1280, 720);
+}
+
+AppLauncher *ShellController::ensureLauncher() {
+    if (!m_launcher) {
+        m_launcher = new AppLauncher();
+        connect(m_launcher, &AppLauncher::appLaunched, this, [this]() { m_shelf->setLauncherOpen(false); });
+        connect(m_launcher, &AppLauncher::lockRequested, this, &ShellController::triggerLock);
+    }
+    return m_launcher;
+}
+
+QuickSettingsPanel *ShellController::ensureQuickSettings() {
+    if (!m_quick) {
+        m_quick = new QuickSettingsPanel();
+        connect(m_quick, &QuickSettingsPanel::lockRequested, this, &ShellController::triggerLock);
+        connect(m_quick, &QuickSettingsPanel::openSettingsRequested, this, []() { launchCommand(QStringLiteral("velqi-settings")); });
+        connect(m_quick, &QuickSettingsPanel::dndChanged, this, [this](bool on) {
+            m_dnd = on;
+            if (m_notifs) m_notifs->setDoNotDisturb(on);
+        });
+    }
+    return m_quick;
+}
+
+NotificationCenter *ShellController::ensureNotifs() {
+    if (!m_notifs) {
+        m_notifs = new NotificationCenter();
+        m_notifs->setDoNotDisturb(m_dnd);
+        connect(m_notifs, &NotificationCenter::countChanged, m_shelf, &VelqiShelf::setNotificationCount);
+    }
+    return m_notifs;
+}
+
+void ShellController::start() {
+    // Initialize adaptive performance profile first so caches & rendering respect hardware
+    (void)Performance::instance();
+    Theme::instance().applyToApplication();
+
+    m_canvas = new DesktopCanvas();
+    m_shelf = new VelqiShelf();
+
+    connect(m_canvas, &DesktopCanvas::desktopClicked, this, &ShellController::hidePopups);
+    connect(m_shelf, &VelqiShelf::toggleLauncher, this, [this]() {
+        bool was = (m_launcher && m_launcher->isVisible());
+        hidePopups();
+        if (!was) { ensureLauncher()->popupAt(screenRect()); m_shelf->setLauncherOpen(true); }
+    });
+    connect(m_shelf, &VelqiShelf::toggleQuickSettings, this, [this]() {
+        bool was = (m_quick && m_quick->isVisible());
+        hidePopups();
+        if (!was) { ensureQuickSettings()->popupAt(screenRect()); m_shelf->setQuickSettingsOpen(true); }
+    });
+    connect(m_shelf, &VelqiShelf::toggleNotifications, this, [this]() {
+        bool was = (m_notifs && m_notifs->isVisible());
+        hidePopups();
+        if (!was) { ensureNotifs()->popupAt(screenRect()); m_shelf->setNotifsOpen(true); }
+    });
+
+    auto repositionAll = [this]() {
+        m_canvas->refreshGeometry();
+        m_shelf->reposition(screenRect());
+    };
+    if (QScreen *scr = QApplication::primaryScreen())
+        connect(scr, &QScreen::geometryChanged, this, repositionAll);
+
+    m_canvas->show();
+    m_shelf->show();
+    repositionAll();
+
+    connect(&m_ipc, &IpcServer::messageReceived, this, &ShellController::handleIpc);
+    m_ipc.start();
+
+    // Record exact desktop-ready milestone & launch deferred background services after first paint
+    QTimer::singleShot(0, this, []() {
+        QFile up(QStringLiteral("/proc/uptime"));
+        QByteArray upStr = "0";
+        if (up.open(QIODevice::ReadOnly))
+            upStr = up.readLine().split(' ').value(0).trimmed();
+        QFile prof(QStringLiteral("/tmp/velqi-boot-profile.log"));
+        if (prof.open(QIODevice::Append)) {
+            prof.write("desktop_ready ");
+            prof.write(upStr);
+            prof.write("\n");
+        }
+        if (QFile::exists(QStringLiteral("/usr/sbin/velqi-deferred-init")) &&
+            !QFile::exists(QStringLiteral("/run/velqi-deferred-started"))) {
+            QProcess::startDetached(QStringLiteral("/usr/sbin/velqi-deferred-init"), {});
+        }
+    });
+}
+
+void ShellController::hidePopups() {
+    if (m_launcher) m_launcher->hide();
+    if (m_quick) m_quick->hide();
+    if (m_notifs) m_notifs->hide();
+    m_shelf->setLauncherOpen(false);
+    m_shelf->setQuickSettingsOpen(false);
+    m_shelf->setNotifsOpen(false);
+}
+
+void ShellController::triggerLock() {
+    hidePopups();
+    QProcess::startDetached(QStringLiteral("velqi-lock"), {QStringLiteral("--mode"), QStringLiteral("lock")});
+}
+
+void ShellController::handleIpc(const QJsonObject &msg) {
+    const QString type = msg.value(QStringLiteral("type")).toString();
+    if (type == QStringLiteral("notify")) {
+        NotificationItem item;
+        item.id = m_nextNotifId++;
+        item.app = msg.value(QStringLiteral("app")).toString(QStringLiteral("Velqi OS"));
+        item.title = msg.value(QStringLiteral("title")).toString();
+        item.body = msg.value(QStringLiteral("body")).toString();
+        item.icon = msg.value(QStringLiteral("icon")).toString(QStringLiteral("bell"));
+        item.time = QDateTime::currentDateTime();
+        ensureNotifs()->addNotification(item);
+        if (!m_dnd) new ToastPopup(item, screenRect());
+    } else if (type == QStringLiteral("lock")) {
+        triggerLock();
+    } else if (type == QStringLiteral("apps_changed")) {
+        if (m_launcher) m_launcher->reloadApps();
+    } else if (type == QStringLiteral("toggle_launcher")) {
+        emit m_shelf->toggleLauncher();
+    } else if (type == QStringLiteral("toggle_quick")) {
+        emit m_shelf->toggleQuickSettings();
+    } else if (type == QStringLiteral("toggle_notifs")) {
+        emit m_shelf->toggleNotifications();
+    } else if (type == QStringLiteral("theme")) {
+        Theme::instance().reload();
+        Theme::instance().applyToApplication();
+        emit Theme::instance().changed();
+    } else if (type == QStringLiteral("performance")) {
+        Performance::instance().reload();
+        emit Performance::instance().changed();
+    }
+}
+
+} // namespace Velqi

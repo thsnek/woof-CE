@@ -1,0 +1,26 @@
+#
+# Velqi OS Debian Bookworm i386 Compatible Repositories
+#
+
+if [ "$DISTRO_COMPAT_VERSION" = "" ] ; then
+	[ -f ./DISTRO_SPECS ] && . ./DISTRO_SPECS
+fi
+
+case "$DISTRO_TARGETARCH" in
+	x86)    DBIN_ARCH=i386  ;;
+	x86_64) DBIN_ARCH=amd64 ;;
+	arm)    DBIN_ARCH=armhf ;;
+esac
+
+PKG_DOCS_DISTRO_COMPAT="
+z|https://deb.debian.org/debian/dists/${DISTRO_COMPAT_VERSION}/main/binary-${DBIN_ARCH}/Packages.xz|Packages-debian-${DISTRO_COMPAT_VERSION}-main
+z|https://deb.debian.org/debian/dists/${DISTRO_COMPAT_VERSION}-updates/main/binary-${DBIN_ARCH}/Packages.xz|Packages-debian-${DISTRO_COMPAT_VERSION}-updates-main
+"
+
+REPOS_DISTRO_COMPAT="
+z|https://deb.debian.org/debian|Packages-debian-${DISTRO_COMPAT_VERSION}-*
+z|https://ftp.de.debian.org/debian|Packages-debian-${DISTRO_COMPAT_VERSION}-*
+"
+
+PKG_DOCS_DISTRO_COMPAT="$(echo $PKG_DOCS_DISTRO_COMPAT)"
+REPOS_DISTRO_COMPAT="$(echo $REPOS_DISTRO_COMPAT)"

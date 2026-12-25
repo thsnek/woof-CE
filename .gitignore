@@ -1,1 +1,8 @@
 woof.conf
+out/
+build-velqi/
+local-repositories/
+petbuild-sources/
+petbuild-cache/
+petbuild-output/
+*.key

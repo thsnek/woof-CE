@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Notes
+Comment=Write and organize persistent notes and text documents
+Exec=velqi-notes %f
+Icon=notes
+Categories=Utility;TextEditor;
+Terminal=false

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Settings
+Comment=Configure appearance, display, network, audio and security
+Exec=velqi-settings
+Icon=settings
+Categories=Settings;
+Terminal=false

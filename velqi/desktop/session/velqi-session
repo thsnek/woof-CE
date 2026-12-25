@@ -1,0 +1,33 @@
+#!/bin/sh
+# Velqi OS Desktop Session Manager (streamlined startup)
+
+# Seamless compatibility migration from earlier configuration path
+if [ -d "$HOME/.config/orbitos" ] && [ ! -d "$HOME/.config/velqi" ]; then
+    cp -a "$HOME/.config/orbitos" "$HOME/.config/velqi" 2>/dev/null || true
+fi
+
+mkdir -p "$HOME/.config/velqi" "$HOME/Documents" "$HOME/Downloads" "$HOME/Pictures" "$HOME/Notes"
+
+# Start lightweight EWMH window manager (Openbox) with Velqi OS config
+OB_CFG="/usr/share/velqi/openbox/rc.xml"
+if [ -f "$OB_CFG" ] && command -v openbox >/dev/null 2>&1; then
+    openbox --config-file "$OB_CFG" &
+    WM_PID=$!
+fi
+
+# Brief yield for Openbox to claim EWMH root properties (instead of fixed 0.3s sleep)
+sleep 0.05
+
+# Optional Login Screen (enabled via Settings -> Security -> require_login=true)
+SESSION_CONF="$HOME/.config/velqi/session.conf"
+if [ -f "$SESSION_CONF" ] && grep -qi '^require_login=true' "$SESSION_CONF"; then
+    /usr/bin/velqi-lock --mode login
+fi
+
+# Start single-process Velqi Shell (wallpaper, shelf, lazy-loaded launcher/quick settings/notifications)
+/usr/bin/velqi-shell &
+SHELL_PID=$!
+
+# Wait on primary session components
+wait "$SHELL_PID"
+[ -n "${WM_PID:-}" ] && kill "$WM_PID" 2>/dev/null || true

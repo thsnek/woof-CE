@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Gallery
+Comment=View and manage images and wallpapers
+Exec=velqi-gallery %f
+Icon=gallery
+Categories=Graphics;Viewer;
+Terminal=false

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Velqi OS — Lightweight Portable Linux for QEMU &amp; Vectras VM</title>
+  <style>
+    :root { --bg:#0E1117; --surface:#161B24; --border:#2B3548; --text:#F1F5F9; --muted:#94A3B8; --accent:#38BDF8; }
+    body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); line-height:1.6; }
+    main { max-width:820px; margin:0 auto; padding:56px 24px; }
+    .card { background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:22px 24px; margin-top:20px; }
+    a { color:var(--accent); text-decoration:none; }
+    a:hover { text-decoration:underline; }
+    code { background:#1D2432; padding:2px 7px; border-radius:6px; font-size:0.9em; }
+    h1 { font-size:2.2rem; margin:0 0 8px; letter-spacing:-0.02em; }
+    p.lead { color:var(--muted); margin:0 0 24px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Velqi OS</h1>
+    <p class="lead">Lightweight, modern 32-bit x86 Linux operating system built on Woof-CE for QEMU and Vectras VM on Android.</p>
+    <div class="card">
+      <h2>Downloads (GitHub Releases)</h2>
+      <p>Download bootable ISO and persistent A/B QCOW2 images from <a href="https://github.com/thsnek/woof-CE/releases">GitHub Releases</a>.</p>
+    </div>
+    <div class="card">
+      <h2>Static Software &amp; Update Endpoints</h2>
+      <ul>
+        <li>Application Store Catalog: <a href="repo/index.json"><code>repo/index.json</code></a> (<a href="repo/index.json.sig">Ed25519 signature</a>)</li>
+        <li>System Update Channel: <a href="repo/system/channel-stable.json"><code>repo/system/channel-stable.json</code></a> (<a href="repo/system/channel-stable.json.sig">Ed25519 signature</a>)</li>
+        <li>Release Signing Public Key: <a href="repo/keys/velqi-release.pub"><code>repo/keys/velqi-release.pub</code></a></li>
+      </ul>
+    </div>
+  </main>
+</body>
+</html>

@@ -1,0 +1,28 @@
+download() {
+    # Source tarball velqi-src.tar is staged locally by scripts/build-velqi.sh
+    # (or falls back to current repo if built directly)
+    if [ ! -f velqi-src.tar ]; then
+        echo "velqi-src.tar missing in petbuild-sources/velqi-desktop" >&2
+        exit 1
+    fi
+}
+
+build() {
+    tar -xf velqi-src.tar
+    cd velqi
+    cmake -S . -B build -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DVELQI_ENABLE_LTO=ON \
+        -DCMAKE_INSTALL_PREFIX=/usr \
+        -DCMAKE_INSTALL_LIBDIR=lib/i386-linux-gnu
+    cmake --build build -j"$(nproc)"
+    cmake --install build
+    # Strip debug symbols from compiled Velqi binaries & shared library for smaller SFS & faster load
+    strip --strip-unneeded /usr/lib/i386-linux-gnu/libvelqi.so 2>/dev/null || true
+    for b in /usr/bin/velqi-*; do
+        if file "$b" 2>/dev/null | grep -q 'ELF'; then
+            strip --strip-unneeded "$b" 2>/dev/null || true
+        fi
+    done
+    ldconfig
+}

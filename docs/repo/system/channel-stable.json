@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "channel": "stable",
+  "version": "0.1.0",
+  "arch": "i386",
+  "published_at": "2026-12-25T10:30:00Z",
+  "release_notes": "Velqi OS 0.1.0 initial foundation release: 32-bit x86 Woof-CE base, Velqi OS Desktop Shell, libvelqi, 11 native Qt5 applications, persistent A/B QCOW2 image.",
+  "artifacts": {
+    "vmlinuz": {
+      "filename": "vmlinuz",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "url": "https://github.com/thsnek/woof-CE/releases/download/v0.1.0/vmlinuz"
+    },
+    "initrd": {
+      "filename": "initrd.gz",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "url": "https://github.com/thsnek/woof-CE/releases/download/v0.1.0/initrd.gz"
+    },
+    "pupsfs": {
+      "filename": "puppy_velqi_0.1.0.sfs",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "url": "https://github.com/thsnek/woof-CE/releases/download/v0.1.0/puppy_velqi_0.1.0.sfs"
+    },
+    "zdrvsfs": {
+      "filename": "zdrv_velqi_0.1.0.sfs",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "url": "https://github.com/thsnek/woof-CE/releases/download/v0.1.0/zdrv_velqi_0.1.0.sfs"
+    }
+  }
+}

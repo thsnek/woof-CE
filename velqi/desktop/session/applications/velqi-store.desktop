@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Store
+Comment=Browse, install and manage Velqi OS applications
+Exec=velqi-store
+Icon=store
+Categories=System;PackageManager;
+Terminal=false

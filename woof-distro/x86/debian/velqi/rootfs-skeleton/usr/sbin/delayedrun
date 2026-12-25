@@ -1,0 +1,3 @@
+#!/bin/sh
+# Velqi OS replaces Puppy's legacy delayedrun first-boot dialogs.
+exit 0

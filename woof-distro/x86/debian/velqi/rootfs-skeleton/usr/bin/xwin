@@ -1,0 +1,36 @@
+#!/bin/sh
+# Velqi OS streamlined X11 launcher (replaces legacy Puppy xwin wizards)
+
+[ -z "$DISPLAY" ] || exit 0
+command -v Xorg >/dev/null 2>&1 || exit 1
+
+cd "$HOME" || true
+
+[ ! -e /usr/bin/X ] && ln -snf Xorg /usr/bin/X 2>/dev/null || true
+
+# Respect pfix=nox boot parameter
+if grep -qw 'pfix=.*nox' /proc/cmdline 2>/dev/null; then
+  echo "Velqi OS: pfix=nox active, staying on console."
+  exit 0
+fi
+
+UP="$(awk '{print $1}' /proc/uptime 2>/dev/null || echo 0)"
+echo "xorg_start $UP" >> /tmp/velqi-boot-profile.log 2>/dev/null || true
+
+LOGFILE="/tmp/xerrs.log"
+
+while true; do
+  /usr/bin/xinit /root/.xinitrc -- /usr/bin/Xorg :0 -nolisten tcp -noreset -keeptty vt1 >"$LOGFILE" 2>&1
+
+  if [ -f /tmp/velqi-power-action ]; then
+    ACTION="$(cat /tmp/velqi-power-action)"
+    rm -f /tmp/velqi-power-action
+    case "$ACTION" in
+      reboot)   exec /sbin/reboot ;;
+      poweroff) exec /sbin/poweroff ;;
+      exit)     break ;;
+    esac
+  else
+    break
+  fi
+done
