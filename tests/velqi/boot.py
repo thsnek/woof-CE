@@ -82,7 +82,12 @@ class Monitor:
                 return
         raise TimeoutError(f"{stage} did not show {phrase!r}")
 
+    def key(self, name):
+        self.execute("send-key", keys=[{"type":"qcode", "data":name}])
+        time.sleep(.35)
+
     def click(self, x, y):
+        print("Click at", x, y, "on", self.image.size, flush=True)
         self.execute("input-send-event", events=[
             {"type":"abs","data":{"axis":axis,"value":round(pos*32767/size)}}
             for axis,pos,size in zip("xy",(x,y),self.image.size)])
@@ -136,26 +141,35 @@ def main():
         subprocess.run(["qemu-img","create","-f","qcow2",disk,"8G"],check=True)
         with boot(disk,dest,iso=opts.iso) as vm:
             vm.wait("live","temporary session")
-            vm.click(*button(vm.image))
-            vm.wait("installer","system memory")
+            # Try has initial focus. Reach Install using the keyboard so
+            # the test also covers guests whose tablet initializes late.
+            vm.key("tab")
+            vm.key("spc")
+            try:
+                vm.wait("installer","system memory",20)
+            except TimeoutError:
+                if not any("temporary" in w["text"].lower() for w in vm.words):
+                    raise
+                vm.click(*button(vm.image))
+                vm.wait("installer","system memory",30)
             # Continue stays in the same footer on both pages. Hover and
             # keyboard focus change the fill and its visible width.
             next_position = button(vm.image)
             vm.click(*next_position)
-            vm.wait("guided","guided")
+            vm.wait("guided","guided",30)
             vm.click(*next_position)
-            vm.wait("review","understand")
+            vm.wait("review","understand",30)
             word = next(w for w in vm.words if "understand" in w["text"].lower())
             vm.click(int(word["left"])//2+10, int(word["top"])//2+5)
             vm.click(*next_position)
-            vm.wait("confirm","confirm disk write")
+            vm.wait("confirm","confirm disk write",30)
             vm.click(*button(vm.image,danger=True))
             vm.wait("installed","installed successfully",360)
         subprocess.run(["qemu-img","check",disk],check=True)
         with boot(disk,dest) as vm:
-            vm.wait("disk-only","setup works")
+            vm.wait("disk-only","get started")
     with boot(opts.qcow2,dest,firmware="/usr/share/OVMF/OVMF_CODE_4M.fd") as vm:
-        vm.wait("uefi","setup works")
+        vm.wait("uefi","get started")
 
 
 if __name__ == "__main__":
