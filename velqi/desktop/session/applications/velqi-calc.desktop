@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Calculator
+Comment=Standard and scientific calculator
+Exec=velqi-calc
+Icon=calc
+Categories=Utility;Calculator;
+Terminal=false

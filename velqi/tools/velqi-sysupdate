@@ -1,0 +1,269 @@
+#!/usr/bin/env bash
+# velqi-sysupdate: Signed A/B System Image Updater & Rollback Manager for Velqi OS
+set -euo pipefail
+
+[ -f /etc/velqi/version ] && . /etc/velqi/version
+[ -f /etc/velqi/repo.conf ] && . /etc/velqi/repo.conf
+
+VELQI_VERSION="${VELQI_VERSION:-0.1.0}"
+VELQI_CHANNEL="${VELQI_CHANNEL:-stable}"
+SYSTEM_CHANNEL_URL="${SYSTEM_CHANNEL_URL:-https://thsnek.github.io/woof-CE/repo/system/channel-stable.json}"
+SYSTEM_CHANNEL_SIG_URL="${SYSTEM_CHANNEL_SIG_URL:-${SYSTEM_CHANNEL_URL}.sig}"
+PUBLIC_KEY_PATH="${PUBLIC_KEY_PATH:-/etc/velqi/keys/release.pub}"
+VERIFY_SIGNATURES="${VERIFY_SIGNATURES:-1}"
+
+SYS_MNT="/run/velqi-sys"
+CACHE_DIR="/var/lib/velqi/sysupdate"
+mkdir -p "$CACHE_DIR"
+
+mount_sys_part() {
+    local dev
+    dev="$(blkid -L VELQI_SYS 2>/dev/null || true)"
+    [ -n "$dev" ] || return 1
+    mkdir -p "$SYS_MNT"
+    if ! mountpoint -q "$SYS_MNT"; then
+        mount "$dev" "$SYS_MNT" 2>/dev/null || return 1
+    fi
+    return 0
+}
+
+unmount_sys_part() {
+    if mountpoint -q "$SYS_MNT" 2>/dev/null; then
+        sync
+        umount "$SYS_MNT" 2>/dev/null || true
+    fi
+}
+
+verify_ed25519() {
+    local file="$1"
+    local sig="$2"
+    [ "$VERIFY_SIGNATURES" = "1" ] || return 0
+    [ -f "$PUBLIC_KEY_PATH" ] || { echo "[velqi-sysupdate] Missing public key $PUBLIC_KEY_PATH" >&2; return 1; }
+    local raw_sig
+    raw_sig="$(mktemp)"
+    base64 -d "$sig" > "$raw_sig" 2>/dev/null || { rm -f "$raw_sig"; return 1; }
+    if openssl pkeyutl -verify -pubin -inkey "$PUBLIC_KEY_PATH" -rawin -in "$file" -sigfile "$raw_sig" >/dev/null 2>&1; then
+        rm -f "$raw_sig"
+        return 0
+    fi
+    rm -f "$raw_sig"
+    echo "[velqi-sysupdate] ERROR: Ed25519 manifest signature INVALID!" >&2
+    return 1
+}
+
+detect_running_slot() {
+    if grep -q 'psubdir=/slot_b' /proc/cmdline 2>/dev/null; then
+        echo "slot_b"
+    elif grep -q 'psubdir=/slot_a' /proc/cmdline 2>/dev/null; then
+        echo "slot_a"
+    else
+        echo "live-iso"
+    fi
+}
+
+rewrite_extlinux() {
+    local default_slot="$1"
+    local fallback_slot="$2"
+    local default_ver="$3"
+    local fallback_ver="$4"
+
+    local data_dev data_uuid
+    data_dev="$(blkid -L VELQI_DATA 2>/dev/null || true)"
+    data_uuid="$( [ -n "$data_dev" ] && blkid -s UUID -o value "$data_dev" || true )"
+    local psave_arg=""
+    [ -n "$data_uuid" ] && psave_arg="psave=${data_uuid}:/velqisave"
+
+    local splash_line=""
+    [ -f "${SYS_MNT}/boot/splash.png" ] && splash_line="MENU BACKGROUND splash.png"
+
+    cat > "${SYS_MNT}/boot/extlinux.conf.new" <<EOF
+PROMPT 0
+TIMEOUT 30
+DEFAULT velqi_${default_slot}
+
+MENU TITLE Velqi OS Boot Manager
+${splash_line}
+
+LABEL velqi_${default_slot}
+    MENU LABEL Velqi OS ${default_ver} (Active - ${default_slot})
+    LINUX /${default_slot}/vmlinuz
+    INITRD /${default_slot}/initrd.gz
+    APPEND pmedia=atahd psubdir=/${default_slot} ${psave_arg} pfix=fsck
+
+LABEL velqi_${fallback_slot}
+    MENU LABEL Velqi OS ${fallback_ver} (Rollback - ${fallback_slot})
+    LINUX /${fallback_slot}/vmlinuz
+    INITRD /${fallback_slot}/initrd.gz
+    APPEND pmedia=atahd psubdir=/${fallback_slot} ${psave_arg} pfix=fsck
+
+LABEL velqi_ram
+    MENU LABEL Velqi OS (Recovery - RAM Only, No Save)
+    LINUX /${default_slot}/vmlinuz
+    INITRD /${default_slot}/initrd.gz
+    APPEND pmedia=atahd psubdir=/${default_slot} pfix=ram
+EOF
+    mv -f "${SYS_MNT}/boot/extlinux.conf.new" "${SYS_MNT}/boot/extlinux.conf"
+    echo "$default_slot" > "${SYS_MNT}/boot/active_slot"
+    echo "$fallback_slot" > "${SYS_MNT}/boot/rollback_slot"
+}
+
+cmd_status_json() {
+    local running active rollback
+    running="$(detect_running_slot)"
+    active="$running"
+    rollback="none"
+    if mount_sys_part; then
+        [ -f "${SYS_MNT}/boot/active_slot" ] && active="$(cat "${SYS_MNT}/boot/active_slot")"
+        [ -f "${SYS_MNT}/boot/rollback_slot" ] && rollback="$(cat "${SYS_MNT}/boot/rollback_slot")"
+        unmount_sys_part
+    fi
+    jq -n \
+        --arg cur "$VELQI_VERSION" \
+        --arg ch "$VELQI_CHANNEL" \
+        --arg run "$running" \
+        --arg act "$active" \
+        --arg rb "$rollback" \
+        '{current_version:$cur, channel:$ch, running_slot:$run, active_slot:$act, rollback_slot:$rb}'
+}
+
+cmd_check() {
+    local tmp_m tmp_s
+    tmp_m="$(mktemp)"
+    tmp_s="$(mktemp)"
+    trap 'rm -f "$tmp_m" "$tmp_s"' RETURN
+
+    echo "[velqi-sysupdate] Checking ${SYSTEM_CHANNEL_URL}..."
+    curl -fLsS --connect-timeout 15 "$SYSTEM_CHANNEL_URL" -o "$tmp_m"
+    if [ "$VERIFY_SIGNATURES" = "1" ]; then
+        curl -fLsS --connect-timeout 15 "$SYSTEM_CHANNEL_SIG_URL" -o "$tmp_s"
+        verify_ed25519 "$tmp_m" "$tmp_s"
+        echo "[velqi-sysupdate] Manifest Ed25519 signature verified OK."
+    fi
+
+    mv -f "$tmp_m" "${CACHE_DIR}/channel.json"
+    [ -f "$tmp_s" ] && mv -f "$tmp_s" "${CACHE_DIR}/channel.json.sig"
+
+    local latest notes
+    latest="$(jq -r '.version' "${CACHE_DIR}/channel.json")"
+    notes="$(jq -r '.release_notes // ""' "${CACHE_DIR}/channel.json")"
+    echo "[velqi-sysupdate] Installed: ${VELQI_VERSION} | Latest (${VELQI_CHANNEL}): ${latest}"
+    [ -n "$notes" ] && echo "[velqi-sysupdate] Release notes: ${notes}"
+
+    local highest
+    highest="$(printf '%s\n%s\n' "$VELQI_VERSION" "$latest" | sort -V | tail -n 1)"
+    if [ "$latest" != "$VELQI_VERSION" ] && [ "$highest" = "$latest" ]; then
+        echo "UPDATE_AVAILABLE=${latest}"
+    else
+        echo "UP_TO_DATE"
+    fi
+}
+
+download_verified() {
+    local url="$1"
+    local expected_sha="$2"
+    local dest="$3"
+    echo "[velqi-sysupdate] Downloading $(basename "$dest")..."
+    curl -fL --connect-timeout 20 -o "${dest}.tmp" "$url"
+    local actual
+    actual="$(sha256sum "${dest}.tmp" | awk '{print $1}')"
+    if [ "$actual" != "$expected_sha" ]; then
+        rm -f "${dest}.tmp"
+        echo "[velqi-sysupdate] ERROR: SHA-256 mismatch for $(basename "$dest")!" >&2
+        return 1
+    fi
+    mv -f "${dest}.tmp" "$dest"
+    echo "[velqi-sysupdate] Verified SHA-256 OK for $(basename "$dest")."
+}
+
+cmd_apply() {
+    [ -f "${CACHE_DIR}/channel.json" ] || cmd_check
+    if ! mount_sys_part; then
+        echo "[velqi-sysupdate] ERROR: VELQI_SYS partition not found (updates apply to persistent QCOW2/disk installs)." >&2
+        exit 1
+    fi
+    trap unmount_sys_part EXIT
+
+    local running target
+    running="$(detect_running_slot)"
+    if [ "$running" = "slot_b" ]; then
+        target="slot_a"
+    else
+        running="slot_a"
+        target="slot_b"
+    fi
+
+    local manifest="${CACHE_DIR}/channel.json"
+    local new_ver
+    new_ver="$(jq -r '.version' "$manifest")"
+    local stage="${SYS_MNT}/${target}.staging"
+    rm -rf "$stage"
+    mkdir -p "$stage"
+
+    for key in vmlinuz initrd pupsfs zdrvsfs; do
+        local url sha fname
+        url="$(jq -r ".artifacts.${key}.url" "$manifest")"
+        sha="$(jq -r ".artifacts.${key}.sha256" "$manifest")"
+        fname="$(jq -r ".artifacts.${key}.filename" "$manifest")"
+        download_verified "$url" "$sha" "${stage}/${fname}"
+    done
+
+    # Preserve SAVESPEC in target slot so persistent VELQI_DATA mounts seamlessly
+    [ -f "${SYS_MNT}/SAVESPEC" ] && cp -f "${SYS_MNT}/SAVESPEC" "${stage}/SAVESPEC"
+    cp -f "$manifest" "${stage}/manifest.json"
+
+    # Atomically swap target slot directory
+    rm -rf "${SYS_MNT}/${target}.old"
+    [ -d "${SYS_MNT}/${target}" ] && mv "${SYS_MNT}/${target}" "${SYS_MNT}/${target}.old"
+    mv "$stage" "${SYS_MNT}/${target}"
+    rm -rf "${SYS_MNT}/${target}.old"
+
+    echo "pending" > "${SYS_MNT}/boot/${target}.state"
+    rewrite_extlinux "$target" "$running" "$new_ver" "$VELQI_VERSION"
+    echo "[velqi-sysupdate] Successfully staged Velqi OS ${new_ver} into ${target}. Previous slot ${running} preserved for rollback."
+}
+
+cmd_rollback() {
+    if ! mount_sys_part; then
+        echo "[velqi-sysupdate] ERROR: VELQI_SYS partition not found." >&2
+        exit 1
+    fi
+    trap unmount_sys_part EXIT
+
+    local active rollback
+    active="$(cat "${SYS_MNT}/boot/active_slot" 2>/dev/null || echo slot_a)"
+    rollback="$(cat "${SYS_MNT}/boot/rollback_slot" 2>/dev/null || echo slot_b)"
+
+    if [ ! -f "${SYS_MNT}/${rollback}/vmlinuz" ]; then
+        echo "[velqi-sysupdate] ERROR: Rollback slot ${rollback} has no valid kernel image." >&2
+        exit 1
+    fi
+
+    local rb_ver act_ver
+    rb_ver="$(jq -r '.version // "previous"' "${SYS_MNT}/${rollback}/manifest.json" 2>/dev/null || echo previous)"
+    act_ver="$(jq -r '.version // "current"' "${SYS_MNT}/${active}/manifest.json" 2>/dev/null || echo current)"
+
+    rewrite_extlinux "$rollback" "$active" "$rb_ver" "$act_ver"
+    echo "[velqi-sysupdate] Rollback configured: next boot will use ${rollback} (${rb_ver})."
+}
+
+cmd_mark_good() {
+    local running
+    running="$(detect_running_slot)"
+    [ "$running" = "slot_a" ] || [ "$running" = "slot_b" ] || return 0
+    if mount_sys_part; then
+        echo "good" > "${SYS_MNT}/boot/${running}.state"
+        unmount_sys_part
+    fi
+}
+
+case "${1:-}" in
+    status-json) cmd_status_json ;;
+    check)       cmd_check ;;
+    apply)       cmd_apply ;;
+    rollback)    cmd_rollback ;;
+    mark-good)   cmd_mark_good ;;
+    *)
+        echo "Usage: velqi-sysupdate {status-json|check|apply|rollback|mark-good}" >&2
+        exit 1
+        ;;
+esac

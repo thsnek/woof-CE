@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Files
+Comment=Browse and manage local files and drives
+Exec=velqi-files %f
+Icon=files
+Categories=System;FileManager;
+Terminal=false

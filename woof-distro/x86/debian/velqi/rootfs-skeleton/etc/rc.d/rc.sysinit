@@ -1,0 +1,135 @@
+#!/bin/sh
+# Velqi OS Streamlined System Initialization (replaces legacy Puppy 30KB rc.sysinit)
+# Prioritizes rapid desktop startup while preserving full Woof-CE persistence (PUPMODE/PUPSAVE),
+# VirtIO/PCI/USB/HID/DRM hardware initialization, and adaptive ZRAM + VM tuning.
+
+export PATH="/bin:/usr/bin:/sbin:/usr/sbin:/usr/local/bin"
+
+velqi_log_ms() {
+  UP="$(awk '{print $1}' /proc/uptime 2>/dev/null || echo 0)"
+  echo "$1 $UP" >> /tmp/velqi-boot-profile.log 2>/dev/null || true
+}
+
+# 1. Core virtual filesystems
+mkdir -p /dev /proc /sys /run /tmp /var/tmp 2>/dev/null || true
+chmod 1777 /tmp /var/tmp 2>/dev/null || true
+busybox mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+busybox mount -t proc none /proc 2>/dev/null || true
+busybox mount -t sysfs none /sys 2>/dev/null || true
+mkdir -p /dev/pts /dev/shm
+busybox mount -t devpts -o dev,suid,gid=2,mode=620 none /dev/pts 2>/dev/null || true
+
+# RAM-aware tmpfs sizing
+MEM_KB="$(awk '/^MemTotal:/{print $2; exit}' /proc/meminfo 2>/dev/null || echo 262144)"
+SHM_KB=$(( MEM_KB / 4 ))
+[ "$SHM_KB" -lt 32768 ] && SHM_KB=32768
+busybox mount -t tmpfs -o size=${SHM_KB}k shmfs /dev/shm 2>/dev/null || true
+busybox mount -t tmpfs -o size=32m tmpfs /run 2>/dev/null || true
+if ! grep -q ' /tmp ' /proc/mounts 2>/dev/null; then
+  busybox mount -t tmpfs -o size=${SHM_KB}k tmpfs /tmp 2>/dev/null || true
+fi
+
+velqi_log_ms "sysinit_start"
+echo "VELQI_MILESTONE sysinit_start" > /dev/console 2>/dev/null || true
+
+# Suppress noisy kernel console logs while preserving full dmesg ring buffer
+echo 3 > /proc/sys/kernel/printk 2>/dev/null || true
+
+# Preserve Puppy /etc/rc.d/PUPSTATE and /etc/mtab compatibility
+ln -snf /proc/mounts /etc/mtab 2>/dev/null || true
+[ -f /etc/rc.d/PUPSTATE ] && . /etc/rc.d/PUPSTATE
+
+# Ensure writable root & fstab mounts
+if [ "${PUPMODE:-5}" -eq 2 ]; then
+  busybox mount -o remount,rw / 2>/dev/null || true
+fi
+busybox mount -a 2>/dev/null || true
+busybox mount --make-shared / 2>/dev/null || true
+
+# Maintain /mnt/home symlink for persistent savefolder / frugal boots
+rm -f /mnt/home 2>/dev/null || true
+if [ "${PUPMODE:-5}" -eq 2 ] || [ "${PUPMODE:-5}" -eq 77 ]; then
+  ln -snf / /mnt/home 2>/dev/null || true
+elif [ -n "${PUP_HOME:-}" ] && [ -d "/initrd${PUP_HOME}" ]; then
+  ln -snf "/initrd${PUP_HOME}" /mnt/home 2>/dev/null || true
+fi
+
+# Early hostname & loopback
+[ -f /etc/hostname ] && hostname "$(cat /etc/hostname)" 2>/dev/null || hostname velqi 2>/dev/null || true
+ip link set lo up 2>/dev/null || ifconfig lo up 2>/dev/null || true
+
+# Early bootsplash progress
+[ -x /usr/bin/velqi-bootsplash ] && /usr/bin/velqi-bootsplash --progress 45 2>/dev/null &
+
+# 2. Start adaptive ZRAM & VM sysctls in parallel with device probing
+if [ -x /usr/bin/velqi-perf-apply ]; then
+  /usr/bin/velqi-perf-apply --boot >/dev/null 2>&1 &
+  PERF_PID=$!
+fi
+
+# 3. Load exact PCI & VirtIO drivers directly via kernel modalias (fast on QEMU, Vectras, and physical PCs)
+MODALIASES="$(cat /sys/bus/pci/devices/*/modalias /sys/bus/virtio/devices/*/modalias 2>/dev/null | sort -u)"
+if [ -n "$MODALIASES" ]; then
+  modprobe -q -a $MODALIASES 2>/dev/null || true
+fi
+
+# Lightweight udevd with capped workers (--children-max=2 prevents 50+ MB RSS spike)
+UDEVD="$(command -v systemd-udevd || command -v udevd || echo /lib/systemd/systemd-udevd)"
+if [ -x "$UDEVD" ]; then
+  "$UDEVD" --daemon --children-max=2 --event-timeout=15 >/dev/null 2>&1 || "$UDEVD" --daemon >/dev/null 2>&1 || true
+fi
+
+# Trigger ONLY essential boot-critical hardware subsystems first (video, input, drm, graphics, block)
+if command -v udevadm >/dev/null 2>&1; then
+  udevadm trigger --type=subsystems --action=add --subsystem-match=input --subsystem-match=drm --subsystem-match=graphics --subsystem-match=block 2>/dev/null || true
+  udevadm trigger --type=devices --action=add --subsystem-match=input --subsystem-match=drm --subsystem-match=graphics --subsystem-match=block 2>/dev/null || true
+  udevadm settle --timeout=2 2>/dev/null || true
+fi
+
+# Ensure core input/HID modules are ready immediately
+for m in psmouse evdev hid-generic usbhid virtio_input; do
+  modprobe -q "$m" 2>/dev/null || true
+done
+
+# Brief bounded wait (max 1.5s) if DRM/FB node is still settling
+for _i in 1 2 3 4 5 6; do
+  [ -e /dev/dri/card0 ] || [ -e /dev/fb0 ] && break
+  sleep 0.25
+done
+
+# Input & optical symlinks expected by legacy/standard tools
+echo -n "input/mice" > /etc/mousedevice
+ln -snf input/mice /dev/mouse 2>/dev/null || true
+if [ -e /dev/sr0 ]; then
+  ln -snf /dev/sr0 /dev/cdrom 2>/dev/null || true
+  ln -snf /dev/sr0 /dev/dvd 2>/dev/null || true
+fi
+
+# Wait briefly for parallel ZRAM setup to complete before Xorg launches
+[ -n "${PERF_PID:-}" ] && wait "$PERF_PID" 2>/dev/null || true
+velqi_log_ms "udev_zram_done"
+
+# 4. Run lightweight local boot hook
+[ -r /etc/rc.d/rc.local ] && . /etc/rc.d/rc.local
+
+# 5. Improper shutdown fsck flag (preserves Woof-CE savefolder integrity checks)
+if [ "${PUPMODE:-5}" -eq 2 ]; then
+  echo -n "${PDEV1:-},${DEV1FS:-}," > /fsckme.flg 2>/dev/null || true
+  chmod 666 /fsckme.flg 2>/dev/null || true
+elif [ -n "${PUPSAVE:-}" ] && [ "${PUPMODE:-5}" -ne 77 ] && [ -n "${PUP_HOME:-}" ]; then
+  echo -n "$PUPSAVE" > "/initrd${PUP_HOME}/fsckme.flg" 2>/dev/null || true
+  chmod 666 "/initrd${PUP_HOME}/fsckme.flg" 2>/dev/null || true
+fi
+
+# Optimize block I/O scheduler for VM/SSD storage (none / mq-deadline)
+for q in /sys/block/vd*/queue/scheduler /sys/block/sd*/queue/scheduler; do
+  [ -w "$q" ] || continue
+  if grep -qw 'none' "$q" 2>/dev/null; then
+    echo none > "$q" 2>/dev/null || true
+  elif grep -qw 'mq-deadline' "$q" 2>/dev/null; then
+    echo mq-deadline > "$q" 2>/dev/null || true
+  fi
+done
+
+velqi_log_ms "sysinit_done"
+exit 0

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Archive Manager
+Comment=Inspect, extract and create compressed archives
+Exec=velqi-archive %f
+Icon=archive
+Categories=Utility;Archiving;
+Terminal=false

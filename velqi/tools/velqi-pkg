@@ -1,0 +1,226 @@
+#!/usr/bin/env bash
+# velqi-pkg: Verified static-repository package manager for Velqi OS (.velqipkg)
+set -euo pipefail
+
+CONF="/etc/velqi/repo.conf"
+[ -f "$CONF" ] && . "$CONF"
+
+REPO_BASE_URL="${REPO_BASE_URL:-https://thsnek.github.io/woof-CE/repo}"
+APP_INDEX_URL="${APP_INDEX_URL:-${REPO_BASE_URL}/index.json}"
+APP_INDEX_SIG_URL="${APP_INDEX_SIG_URL:-${REPO_BASE_URL}/index.json.sig}"
+PUBLIC_KEY_PATH="${PUBLIC_KEY_PATH:-/etc/velqi/keys/release.pub}"
+VERIFY_SIGNATURES="${VERIFY_SIGNATURES:-1}"
+
+STATE_DIR="${VELQI_PKG_STATE:-/var/lib/velqi}"
+APPS_DIR="${VELQI_APPS_DIR:-/opt/velqi/apps}"
+BIN_DIR="${VELQI_BIN_DIR:-/usr/local/bin}"
+DESKTOP_DIR="${VELQI_DESKTOP_DIR:-/usr/local/share/applications}"
+SEED_INDEX="${VELQI_SEED_INDEX:-/usr/share/velqi/repo-seed/index.json}"
+
+mkdir -p "$STATE_DIR" "$APPS_DIR" "$BIN_DIR" "$DESKTOP_DIR"
+
+verify_ed25519() {
+    local file="$1"
+    local sig="$2"
+    if [ "$VERIFY_SIGNATURES" != "1" ]; then
+        return 0
+    fi
+    if [ ! -f "$PUBLIC_KEY_PATH" ]; then
+        echo "[velqi-pkg] ERROR: Public verification key missing: $PUBLIC_KEY_PATH" >&2
+        return 1
+    fi
+    local raw_sig
+    raw_sig="$(mktemp)"
+    base64 -d "$sig" > "$raw_sig" 2>/dev/null || { rm -f "$raw_sig"; return 1; }
+    if openssl pkeyutl -verify -pubin -inkey "$PUBLIC_KEY_PATH" -rawin -in "$file" -sigfile "$raw_sig" >/dev/null 2>&1; then
+        rm -f "$raw_sig"
+        return 0
+    else
+        rm -f "$raw_sig"
+        echo "[velqi-pkg] ERROR: Ed25519 signature verification FAILED for $file!" >&2
+        return 1
+    fi
+}
+
+cmd_update() {
+    local tmp_idx tmp_sig
+    tmp_idx="$(mktemp)"
+    tmp_sig="$(mktemp)"
+    trap 'rm -f "$tmp_idx" "$tmp_sig"' RETURN
+
+    echo "[velqi-pkg] Fetching catalog from ${APP_INDEX_URL}..."
+    curl -fLsS --connect-timeout 15 "$APP_INDEX_URL" -o "$tmp_idx"
+    if [ "$VERIFY_SIGNATURES" = "1" ]; then
+        echo "[velqi-pkg] Fetching signature ${APP_INDEX_SIG_URL}..."
+        curl -fLsS --connect-timeout 15 "$APP_INDEX_SIG_URL" -o "$tmp_sig"
+        verify_ed25519 "$tmp_idx" "$tmp_sig"
+        echo "[velqi-pkg] Ed25519 signature verified OK."
+    fi
+
+    jq -e '.packages | type == "array"' "$tmp_idx" >/dev/null
+    mv -f "$tmp_idx" "${STATE_DIR}/index.json"
+    [ -f "$tmp_sig" ] && mv -f "$tmp_sig" "${STATE_DIR}/index.json.sig"
+    echo "[velqi-pkg] Catalog updated ($(jq '.packages | length' "${STATE_DIR}/index.json") packages)."
+}
+
+active_index_file() {
+    if [ -f "${STATE_DIR}/index.json" ]; then
+        echo "${STATE_DIR}/index.json"
+    elif [ -f "$SEED_INDEX" ]; then
+        echo "$SEED_INDEX"
+    else
+        echo ""
+    fi
+}
+
+cmd_list_json() {
+    local idx
+    idx="$(active_index_file)"
+    if [ -z "$idx" ]; then
+        echo "[]"
+        return 0
+    fi
+
+    local installed_json="{}"
+    for m in "${APPS_DIR}"/*/manifest.json; do
+        [ -f "$m" ] || continue
+        local id ver
+        id="$(jq -r '.id // empty' "$m")"
+        ver="$(jq -r '.version // empty' "$m")"
+        if [ -n "$id" ]; then
+            installed_json="$(jq -n --argjson cur "$installed_json" --arg k "$id" --arg v "$ver" '$cur + {($k): $v}')"
+        fi
+    done
+
+    jq --argjson inst "$installed_json" '
+        [.packages[] | . + {installed_version: ($inst[.id] // "")}]
+    ' "$idx"
+}
+
+link_installed_app() {
+    local app_dir="$1"
+    local manifest="${app_dir}/manifest.json"
+    [ -f "$manifest" ] || return 0
+    local id name exec_rel icon desc cat
+    id="$(jq -r '.id' "$manifest")"
+    name="$(jq -r '.name' "$manifest")"
+    exec_rel="$(jq -r '.exec' "$manifest")"
+    icon="$(jq -r '.icon // "store"' "$manifest")"
+    desc="$(jq -r '.description // ""' "$manifest")"
+    cat="$(jq -r '.category // "Utility"' "$manifest")"
+
+    local bin_target="${app_dir}/${exec_rel}"
+    if [ -f "$bin_target" ]; then
+        chmod 755 "$bin_target"
+        ln -snf "$bin_target" "${BIN_DIR}/${id}"
+    fi
+
+    cat > "${DESKTOP_DIR}/velqi-app-${id}.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=${name}
+Comment=${desc}
+Exec=${BIN_DIR}/${id}
+Icon=${icon}
+Categories=${cat};
+Terminal=false
+EOF
+}
+
+cmd_install() {
+    local id="${1:-}"
+    if [ -z "$id" ]; then
+        echo "Usage: velqi-pkg install <package-id>" >&2
+        exit 1
+    fi
+    local idx
+    idx="$(active_index_file)"
+    if [ -z "$idx" ]; then
+        cmd_update
+        idx="$(active_index_file)"
+    fi
+
+    local pkg_json
+    pkg_json="$(jq -e --arg id "$id" '.packages[] | select(.id == $id)' "$idx")" || {
+        echo "[velqi-pkg] Package not found in catalog: $id" >&2
+        exit 1
+    }
+
+    local url sha ver name
+    url="$(echo "$pkg_json" | jq -r '.url')"
+    sha="$(echo "$pkg_json" | jq -r '.sha256')"
+    ver="$(echo "$pkg_json" | jq -r '.version')"
+    name="$(echo "$pkg_json" | jq -r '.name')"
+
+    local tmp_pkg
+    tmp_pkg="$(mktemp --suffix=.velqipkg)"
+    trap 'rm -f "$tmp_pkg"' RETURN
+
+    echo "[velqi-pkg] Downloading ${name} v${ver}..."
+    curl -fL --connect-timeout 20 -o "$tmp_pkg" "$url"
+
+    echo "[velqi-pkg] Verifying SHA-256 checksum..."
+    local actual_sha
+    actual_sha="$(sha256sum "$tmp_pkg" | awk '{print $1}')"
+    if [ "$actual_sha" != "$sha" ]; then
+        echo "[velqi-pkg] ERROR: Checksum mismatch! expected=$sha actual=$actual_sha" >&2
+        exit 1
+    fi
+    echo "[velqi-pkg] Checksum verified OK."
+
+    local target="${APPS_DIR}/${id}"
+    rm -rf "${target}.new"
+    mkdir -p "${target}.new"
+    tar -xf "$tmp_pkg" -C "${target}.new"
+    if [ ! -f "${target}.new/manifest.json" ]; then
+        echo "$pkg_json" > "${target}.new/manifest.json"
+    fi
+    rm -rf "$target"
+    mv "${target}.new" "$target"
+    link_installed_app "$target"
+    echo "[velqi-pkg] Installed ${name} v${ver} -> ${target}"
+}
+
+cmd_remove() {
+    local id="${1:-}"
+    if [ -z "$id" ]; then
+        echo "Usage: velqi-pkg remove <package-id>" >&2
+        exit 1
+    fi
+    rm -f "${BIN_DIR}/${id}" "${DESKTOP_DIR}/velqi-app-${id}.desktop"
+    rm -rf "${APPS_DIR}/${id}"
+    echo "[velqi-pkg] Removed package: $id"
+}
+
+cmd_upgrade() {
+    cmd_update || true
+    local updates
+    updates="$(cmd_list_json | jq -r '.[] | select(.installed_version != "" and .installed_version != .version) | .id')"
+    if [ -z "$updates" ]; then
+        echo "[velqi-pkg] All installed Store apps are up to date."
+        return 0
+    fi
+    for id in $updates; do
+        cmd_install "$id"
+    done
+}
+
+cmd_sync_links() {
+    for d in "${APPS_DIR}"/*; do
+        [ -d "$d" ] && link_installed_app "$d"
+    done
+}
+
+case "${1:-}" in
+    update)      cmd_update ;;
+    list-json)   cmd_list_json ;;
+    install)     cmd_install "${2:-}" ;;
+    remove)      cmd_remove "${2:-}" ;;
+    upgrade)     cmd_upgrade ;;
+    sync-links)  cmd_sync_links ;;
+    *)
+        echo "Usage: velqi-pkg {update|list-json|install <id>|remove <id>|upgrade|sync-links}" >&2
+        exit 1
+        ;;
+esac

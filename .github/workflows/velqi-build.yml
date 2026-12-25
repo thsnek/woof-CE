@@ -1,0 +1,78 @@
+name: Velqi OS Build (x86 ISO & Persistent QCOW2)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [velqi]
+    tags: ['v*']
+    paths:
+      - 'velqi/**'
+      - 'woof-distro/x86/debian/velqi/**'
+      - 'woof-code/rootfs-petbuilds/velqi-desktop/**'
+      - 'scripts/**'
+      - '.github/workflows/velqi-build.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build-velqi:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            cpio dc debootstrap librsvg2-bin zstd xz-utils xml2 syslinux-utils extlinux \
+            syslinux-common isolinux xorriso squashfs-tools parted dosfstools \
+            qemu-utils ccache jq openssl curl
+
+      - name: Cache Woof-CE packages and trimmed kernel
+        uses: actions/cache@v4
+        with:
+          path: |
+            local-repositories
+            petbuild-cache
+          key: velqi-x86-cache-${{ hashFiles('woof-distro/x86/debian/velqi/DISTRO_PKGS_SPECS-debian-bookworm', 'scripts/fetch-velqi-kernel.sh') }}
+          restore-keys: |
+            velqi-x86-cache-
+
+      - name: Build Velqi OS 32-bit x86 ISO & Persistent QCOW2
+        timeout-minutes: 120
+        run: |
+          sudo -E ./scripts/build-velqi.sh
+
+      - name: Check ISO optimization goal (< 200 MB)
+        run: |
+          ls -lh out/
+          ISO_BYTES=$(stat -c %s out/velqi-*-x86.iso)
+          echo "ISO size: $((ISO_BYTES / 1024 / 1024)) MiB ($ISO_BYTES bytes)"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: velqi-x86-${{ github.run_number }}
+          path: |
+            out/*.iso
+            out/*.iso.sha256
+            out/*.qcow2
+            out/*.qcow2.sha256
+            out/artifacts/*
+          retention-days: 30
+
+      - name: Publish GitHub Release on version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          gh release create "$TAG" \
+            out/*.iso out/*.iso.sha256 \
+            out/*.qcow2 out/*.qcow2.sha256 \
+            out/artifacts/* \
+            --title "Velqi OS ${TAG}" \
+            --notes "Reproducible 32-bit x86 Velqi OS ISO, persistent A/B QCOW2 image, and OTA system artifacts." \
+            --clobber

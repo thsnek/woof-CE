@@ -1,0 +1,13 @@
+#!/bin/sh
+# Velqi OS lightweight local boot initialization
+# Networking, ALSA mixer, Store symlinks, and A/B slot mark-good are deferred to
+# /usr/sbin/velqi-deferred-init after the desktop renders for fastest cold boot.
+
+# Ensure Velqi OS user directories exist in persistent overlay
+mkdir -p /root/Documents /root/Downloads /root/Pictures /root/Notes /opt/velqi/apps /usr/local/share/applications /var/lib/velqi
+
+# Fallback trigger for console-only (pfix=nox) boots where velqi-shell does not start
+(
+  sleep 3
+  [ ! -f /run/velqi-deferred-started ] && [ -x /usr/sbin/velqi-deferred-init ] && /usr/sbin/velqi-deferred-init
+) >/dev/null 2>&1 &

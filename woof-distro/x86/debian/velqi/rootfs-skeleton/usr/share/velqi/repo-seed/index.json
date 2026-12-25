@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "repository": "Velqi OS App Catalog",
+  "arch": "i386",
+  "updated_at": "2026-12-25T11:45:00Z",
+  "packages": [
+    {
+      "id": "netsurf",
+      "name": "NetSurf",
+      "version": "3.11",
+      "category": "Internet",
+      "icon": "network",
+      "description": "Fast, lightweight web browser built for low-memory environments with crisp page rendering.",
+      "exec": "bin/netsurf",
+      "size": 2450000,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "url": "https://github.com/thsnek/woof-CE/releases/latest/download/netsurf-3.11-i386.velqipkg"
+    },
+    {
+      "id": "micro",
+      "name": "Micro",
+      "version": "2.0.14",
+      "category": "Developer",
+      "icon": "terminal",
+      "description": "Clean terminal text and code editor with syntax highlighting, mouse support, and familiar shortcuts.",
+      "exec": "bin/micro",
+      "size": 4120000,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "url": "https://github.com/thsnek/woof-CE/releases/latest/download/micro-2.0.14-i386.velqipkg"
+    },
+    {
+      "id": "mpv-lite",
+      "name": "Media Player",
+      "version": "0.35.1",
+      "category": "Media",
+      "icon": "gallery",
+      "description": "Minimalist audio and video player tuned for smooth playback on software-rendered displays.",
+      "exec": "bin/mpv-lite",
+      "size": 6800000,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "url": "https://github.com/thsnek/woof-CE/releases/latest/download/mpv-lite-0.35.1-i386.velqipkg"
+    },
+    {
+      "id": "featherpad",
+      "name": "FeatherPad",
+      "version": "1.4.1",
+      "category": "Productivity",
+      "icon": "notes",
+      "description": "Tabbed plain-text and Markdown editor with line numbers, search, and lightweight Qt5 startup.",
+      "exec": "bin/featherpad",
+      "size": 3180000,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "url": "https://github.com/thsnek/woof-CE/releases/latest/download/featherpad-1.4.1-i386.velqipkg"
+    }
+  ]
+}
