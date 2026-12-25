@@ -4,5 +4,7 @@ build-velqi/
 local-repositories/
 petbuild-sources/
 petbuild-cache/
+petbuild-cache-*/
 petbuild-output/
+petbuild-output-*/
 *.key

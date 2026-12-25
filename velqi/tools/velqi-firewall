@@ -1,0 +1,102 @@
+#!/bin/sh
+# velqi-firewall — Persistent iptables host firewall manager for Velqi OS
+set -eu
+
+CONF="/etc/velqi/firewall.conf"
+mkdir -p /etc/velqi 2>/dev/null || true
+
+load_conf() {
+    ENABLED="false"
+    ALLOWED_PORTS=""
+    if [ -f "$CONF" ]; then
+        # shellcheck disable=SC1090
+        . "$CONF" 2>/dev/null || true
+    fi
+}
+
+save_conf() {
+    {
+        echo "ENABLED=$ENABLED"
+        echo "ALLOWED_PORTS=\"$ALLOWED_PORTS\""
+    } > "$CONF"
+}
+
+apply_rules() {
+    load_conf
+    if ! command -v iptables >/dev/null 2>&1; then
+        echo "iptables not installed" >&2
+        return 1
+    fi
+    if [ "$ENABLED" = "true" ]; then
+        iptables -P INPUT DROP
+        iptables -P FORWARD DROP
+        iptables -P OUTPUT ACCEPT
+        iptables -F INPUT
+        iptables -A INPUT -i lo -j ACCEPT
+        iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null || \
+            iptables -A INPUT -m state --state ESTABLISHED,RELATED -j ACCEPT 2>/dev/null || true
+        iptables -A INPUT -p icmp --icmp-type echo-request -j ACCEPT 2>/dev/null || true
+        for spec in $ALLOWED_PORTS; do
+            port="${spec%/*}"
+            proto="${spec#*/}"
+            [ "$proto" = "$port" ] && proto="tcp"
+            iptables -A INPUT -p "$proto" --dport "$port" -j ACCEPT 2>/dev/null || true
+        done
+    else
+        iptables -P INPUT ACCEPT
+        iptables -P FORWARD ACCEPT
+        iptables -P OUTPUT ACCEPT
+        iptables -F INPUT
+    fi
+}
+
+case "${1:-status}" in
+    status)
+        load_conf
+        avail="true"
+        command -v iptables >/dev/null 2>&1 || avail="false"
+        printf '{"available":%s,"enabled":%s,"allowed":"%s"}\n' "$avail" "$ENABLED" "$ALLOWED_PORTS"
+        ;;
+    enable)
+        load_conf
+        ENABLED="true"
+        save_conf
+        apply_rules
+        echo "Firewall enabled."
+        ;;
+    disable)
+        load_conf
+        ENABLED="false"
+        save_conf
+        apply_rules
+        echo "Firewall disabled."
+        ;;
+    allow)
+        spec="${2:-}"
+        [ -n "$spec" ] || { echo "Usage: velqi-firewall allow <port/tcp|port/udp>" >&2; exit 1; }
+        load_conf
+        case " $ALLOWED_PORTS " in
+            *" $spec "*) ;;
+            *) ALLOWED_PORTS="$(echo "$ALLOWED_PORTS $spec" | xargs)" ;;
+        esac
+        save_conf
+        [ "$ENABLED" = "true" ] && apply_rules
+        echo "Allowed $spec."
+        ;;
+    deny)
+        spec="${2:-}"
+        [ -n "$spec" ] || { echo "Usage: velqi-firewall deny <port/tcp|port/udp>" >&2; exit 1; }
+        load_conf
+        ALLOWED_PORTS="$(echo "$ALLOWED_PORTS" | tr ' ' '\n' | grep -vxF "$spec" | xargs || true)"
+        save_conf
+        [ "$ENABLED" = "true" ] && apply_rules
+        echo "Removed allow rule $spec."
+        ;;
+    apply)
+        apply_rules
+        ;;
+    *)
+        echo "Usage: velqi-firewall {status|enable|disable|allow <port/proto>|deny <port/proto>|apply}" >&2
+        exit 1
+        ;;
+esac

@@ -25,6 +25,9 @@ public:
     void setHeaderTone(bool lowSurface);
     void setHeaderDivider(bool show);
     void toggleMaximize();
+    void snapLeft();
+    void snapRight();
+    void restoreNormal();
     bool isContentActive() const { return isVisible() && !isMinimized(); }
 
 protected:
@@ -34,6 +37,7 @@ protected:
     void changeEvent(QEvent *event) override;
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
@@ -41,7 +45,10 @@ protected:
 
 private:
     enum Edge { None = 0, Left = 1, Right = 2, Top = 4, Bottom = 8 };
+    enum SnapState { Unsnapped, SnappedLeft, SnappedRight, Maximized };
     int detectEdge(const QPoint &pos) const;
+    QRect workAreaRect() const;
+    void applySnap(SnapState state);
     void updateRoundedMask();
     void applyTheme();
 
@@ -58,7 +65,7 @@ private:
     bool m_lowHeader = true;
     bool m_showDivider = true;
 
-    bool m_maximized = false;
+    SnapState m_snap = Unsnapped;
     QRect m_normalGeom;
     bool m_dragging = false;
     int m_resizeEdges = None;

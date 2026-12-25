@@ -40,6 +40,12 @@ bool Ipc::requestLock() {
     return send(o);
 }
 
+bool Ipc::requestPowerMenu() {
+    QJsonObject o;
+    o[QStringLiteral("type")] = QStringLiteral("power_menu");
+    return send(o);
+}
+
 bool Ipc::notifyAppsChanged() {
     QJsonObject o;
     o[QStringLiteral("type")] = QStringLiteral("apps_changed");
@@ -49,6 +55,12 @@ bool Ipc::notifyAppsChanged() {
 bool Ipc::notifyPerformanceChanged() {
     QJsonObject o;
     o[QStringLiteral("type")] = QStringLiteral("performance");
+    return send(o);
+}
+
+bool Ipc::notifyDesktopChanged() {
+    QJsonObject o;
+    o[QStringLiteral("type")] = QStringLiteral("desktop");
     return send(o);
 }
 

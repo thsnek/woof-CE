@@ -15,6 +15,7 @@ mkdir -p /dev /proc /sys /run /tmp /var/tmp 2>/dev/null || true
 chmod 1777 /tmp /var/tmp 2>/dev/null || true
 busybox mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
 busybox mount -t proc none /proc 2>/dev/null || true
+ln -snf /proc/self/fd /dev/fd 2>/dev/null || true
 busybox mount -t sysfs none /sys 2>/dev/null || true
 mkdir -p /dev/pts /dev/shm
 busybox mount -t devpts -o dev,suid,gid=2,mode=620 none /dev/pts 2>/dev/null || true
@@ -35,8 +36,13 @@ echo "VELQI_MILESTONE sysinit_start" > /dev/console 2>/dev/null || true
 # Suppress noisy kernel console logs while preserving full dmesg ring buffer
 echo 3 > /proc/sys/kernel/printk 2>/dev/null || true
 
-# Preserve Puppy /etc/rc.d/PUPSTATE and /etc/mtab compatibility
+# Preserve Puppy /etc/rc.d/PUPSTATE, /etc/mtab and DBus machine-id compatibility
 ln -snf /proc/mounts /etc/mtab 2>/dev/null || true
+if [ ! -s /etc/machine-id ] && [ -r /proc/sys/kernel/random/uuid ]; then
+  tr -d '-' < /proc/sys/kernel/random/uuid > /etc/machine-id 2>/dev/null || true
+fi
+mkdir -p /var/lib/dbus 2>/dev/null || true
+[ -s /etc/machine-id ] && ln -snf /etc/machine-id /var/lib/dbus/machine-id 2>/dev/null || true
 [ -f /etc/rc.d/PUPSTATE ] && . /etc/rc.d/PUPSTATE
 
 # Ensure writable root & fstab mounts
@@ -58,8 +64,23 @@ fi
 [ -f /etc/hostname ] && hostname "$(cat /etc/hostname)" 2>/dev/null || hostname velqi 2>/dev/null || true
 ip link set lo up 2>/dev/null || ifconfig lo up 2>/dev/null || true
 
-# Early bootsplash progress
-[ -x /usr/bin/velqi-bootsplash ] && /usr/bin/velqi-bootsplash --progress 45 2>/dev/null &
+# Early bootsplash progress + optional Esc listener to reveal live boot logs
+if grep -qE 'loglevel=7|velqi\.verbose' /proc/cmdline 2>/dev/null; then
+  touch /run/velqi-verbose-boot
+  echo 7 > /proc/sys/kernel/printk 2>/dev/null || true
+elif [ -x /usr/bin/velqi-bootsplash ]; then
+  /usr/bin/velqi-bootsplash --progress 35 --status "INITIALIZING KERNEL AND DEVICES" 2>/dev/null &
+  (
+    if [ -r /dev/tty1 ]; then
+      IFS= read -r -n 1 -t 8 KEY < /dev/tty1 2>/dev/null || true
+      if [ "${KEY:-}" = "$(printf '\033')" ]; then
+        touch /run/velqi-verbose-boot
+        echo 7 > /proc/sys/kernel/printk 2>/dev/null || true
+        dmesg | tail -n 25 > /dev/tty1 2>/dev/null || true
+      fi
+    fi
+  ) &
+fi
 
 # 2. Start adaptive ZRAM & VM sysctls in parallel with device probing
 if [ -x /usr/bin/velqi-perf-apply ]; then
@@ -131,5 +152,6 @@ for q in /sys/block/vd*/queue/scheduler /sys/block/sd*/queue/scheduler; do
   fi
 done
 
+[ -x /usr/bin/velqi-bootsplash ] && /usr/bin/velqi-bootsplash --progress 85 --status "STARTING VELQI DESKTOP" 2>/dev/null &
 velqi_log_ms "sysinit_done"
 exit 0

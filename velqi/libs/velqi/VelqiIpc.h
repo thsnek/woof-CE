@@ -13,8 +13,10 @@ public:
     static bool send(const QJsonObject &msg);
     static bool notify(const QString &app, const QString &title, const QString &body, const QString &icon = QString());
     static bool requestLock();
+    static bool requestPowerMenu();
     static bool notifyAppsChanged();
     static bool notifyPerformanceChanged();
+    static bool notifyDesktopChanged();
 };
 
 class IpcServer : public QObject {

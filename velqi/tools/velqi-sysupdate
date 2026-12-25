@@ -2,12 +2,15 @@
 # velqi-sysupdate: Signed A/B System Image Updater & Rollback Manager for Velqi OS
 set -euo pipefail
 
-[ -f /etc/velqi/version ] && . /etc/velqi/version
+if [ -f /etc/velqi/version ]; then
+    VELQI_VERSION="$(sed -n 's/^VELQI_VERSION=//p; 1p' /etc/velqi/version | head -n 1 | tr -d '"'\'' ')"
+fi
 [ -f /etc/velqi/repo.conf ] && . /etc/velqi/repo.conf
+[ -f /etc/velqi/update.conf ] && . /etc/velqi/update.conf
 
-VELQI_VERSION="${VELQI_VERSION:-0.1.0}"
-VELQI_CHANNEL="${VELQI_CHANNEL:-stable}"
-SYSTEM_CHANNEL_URL="${SYSTEM_CHANNEL_URL:-https://thsnek.github.io/woof-CE/repo/system/channel-stable.json}"
+VELQI_VERSION="${VELQI_VERSION:-0.2.0}"
+VELQI_CHANNEL="${CHANNEL:-${VELQI_CHANNEL:-stable}}"
+SYSTEM_CHANNEL_URL="${SYSTEM_CHANNEL_URL:-https://thsnek.github.io/woof-CE/repo/system/channel-${VELQI_CHANNEL}.json}"
 SYSTEM_CHANNEL_SIG_URL="${SYSTEM_CHANNEL_SIG_URL:-${SYSTEM_CHANNEL_URL}.sig}"
 PUBLIC_KEY_PATH="${PUBLIC_KEY_PATH:-/etc/velqi/keys/release.pub}"
 VERIFY_SIGNATURES="${VERIFY_SIGNATURES:-1}"
@@ -17,6 +20,10 @@ CACHE_DIR="/var/lib/velqi/sysupdate"
 mkdir -p "$CACHE_DIR"
 
 mount_sys_part() {
+    if [ -d /initrd/mnt/pdrv/boot ] && [ -f /initrd/mnt/pdrv/boot/active_slot ]; then
+        SYS_MNT="/initrd/mnt/pdrv"
+        return 0
+    fi
     local dev
     dev="$(blkid -L VELQI_SYS 2>/dev/null || true)"
     [ -n "$dev" ] || return 1
@@ -28,6 +35,7 @@ mount_sys_part() {
 }
 
 unmount_sys_part() {
+    [ "$SYS_MNT" = "/initrd/mnt/pdrv" ] && { sync; return 0; }
     if mountpoint -q "$SYS_MNT" 2>/dev/null; then
         sync
         umount "$SYS_MNT" 2>/dev/null || true
@@ -66,6 +74,8 @@ rewrite_extlinux() {
     local fallback_slot="$2"
     local default_ver="$3"
     local fallback_ver="$4"
+    local arch
+    arch="$(uname -m)"
 
     local data_dev data_uuid
     data_dev="$(blkid -L VELQI_DATA 2>/dev/null || true)"
@@ -73,10 +83,61 @@ rewrite_extlinux() {
     local psave_arg=""
     [ -n "$data_uuid" ] && psave_arg="psave=${data_uuid}:/velqisave"
 
-    local splash_line=""
-    [ -f "${SYS_MNT}/boot/splash.png" ] && splash_line="MENU BACKGROUND splash.png"
+    if [ -d "${SYS_MNT}/boot/grub" ]; then
+        cat > "${SYS_MNT}/boot/grub/grub.cfg.new" <<EOF
+set default="0"
+set timeout=3
+set menu_color_normal=white/black
+set menu_color_highlight=black/light-gray
 
-    cat > "${SYS_MNT}/boot/extlinux.conf.new" <<EOF
+if loadfont /boot/grub/fonts/unicode.pf2 ; then
+  set gfxmode=auto
+  set gfxpayload=keep
+  insmod all_video
+  insmod gfxterm
+  insmod png
+  terminal_output gfxterm
+  if [ -f /boot/grub/velqi-splash.png ]; then
+    background_image /boot/grub/velqi-splash.png
+  fi
+fi
+
+menuentry "Velqi OS ${default_ver} (${arch} — ${default_slot})" {
+  search --no-floppy --label --set=root VELQI_SYS
+  linux /${default_slot}/vmlinuz psubdir=/${default_slot} ${psave_arg} pfix=fsck,nocopy quiet loglevel=3 vt.global_cursor_default=0
+  initrd /${default_slot}/initrd.gz
+}
+
+submenu "Advanced Options for Velqi OS ${default_ver}" {
+  menuentry "Velqi OS ${default_ver} (Verbose Boot Logs)" {
+    search --no-floppy --label --set=root VELQI_SYS
+    linux /${default_slot}/vmlinuz psubdir=/${default_slot} ${psave_arg} pfix=fsck,nocopy loglevel=7
+    initrd /${default_slot}/initrd.gz
+  }
+  menuentry "Velqi OS ${default_ver} (Safe Graphics Mode)" {
+    search --no-floppy --label --set=root VELQI_SYS
+    linux /${default_slot}/vmlinuz psubdir=/${default_slot} ${psave_arg} nomodeset pfix=nox
+    initrd /${default_slot}/initrd.gz
+  }
+  menuentry "Velqi OS ${default_ver} (Recovery — RAM Only, No Save)" {
+    search --no-floppy --label --set=root VELQI_SYS
+    linux /${default_slot}/vmlinuz psubdir=/${default_slot} pfix=ram
+    initrd /${default_slot}/initrd.gz
+  }
+  menuentry "Velqi OS ${fallback_ver} (Rollback — ${fallback_slot})" {
+    search --no-floppy --label --set=root VELQI_SYS
+    linux /${fallback_slot}/vmlinuz psubdir=/${fallback_slot} ${psave_arg} pfix=fsck,nocopy quiet loglevel=3
+    initrd /${fallback_slot}/initrd.gz
+  }
+}
+EOF
+        mv -f "${SYS_MNT}/boot/grub/grub.cfg.new" "${SYS_MNT}/boot/grub/grub.cfg"
+    fi
+
+    if [ -f "${SYS_MNT}/boot/extlinux.conf" ]; then
+        local splash_line=""
+        [ -f "${SYS_MNT}/boot/splash.png" ] && splash_line="MENU BACKGROUND splash.png"
+        cat > "${SYS_MNT}/boot/extlinux.conf.new" <<EOF
 PROMPT 0
 TIMEOUT 30
 DEFAULT velqi_${default_slot}
@@ -95,14 +156,10 @@ LABEL velqi_${fallback_slot}
     LINUX /${fallback_slot}/vmlinuz
     INITRD /${fallback_slot}/initrd.gz
     APPEND pmedia=atahd psubdir=/${fallback_slot} ${psave_arg} pfix=fsck
-
-LABEL velqi_ram
-    MENU LABEL Velqi OS (Recovery - RAM Only, No Save)
-    LINUX /${default_slot}/vmlinuz
-    INITRD /${default_slot}/initrd.gz
-    APPEND pmedia=atahd psubdir=/${default_slot} pfix=ram
 EOF
-    mv -f "${SYS_MNT}/boot/extlinux.conf.new" "${SYS_MNT}/boot/extlinux.conf"
+        mv -f "${SYS_MNT}/boot/extlinux.conf.new" "${SYS_MNT}/boot/extlinux.conf"
+    fi
+
     echo "$default_slot" > "${SYS_MNT}/boot/active_slot"
     echo "$fallback_slot" > "${SYS_MNT}/boot/rollback_slot"
 }

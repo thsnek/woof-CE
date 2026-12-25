@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Install Velqi OS
+Comment=Install Velqi OS to an internal or virtual disk with BIOS & UEFI support
+Exec=velqi-installer
+Icon=installer
+Categories=System;
+StartupWMClass=velqi-installer

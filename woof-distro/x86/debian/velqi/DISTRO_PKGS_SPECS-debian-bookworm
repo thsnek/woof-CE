@@ -1,6 +1,6 @@
 #
-# Velqi OS Package Specification (Debian Bookworm i386)
-# Minimal, modern, QEMU & Vectras VM optimized base — zero GTK/ROX/JWM bloat
+# Velqi OS 0.2.0 Package Specification (Debian Bookworm i386 — Legacy & VM Edition)
+# Includes Firefox ESR, Wi-Fi/Bluetooth, Firewall, GRUB2 BIOS+UEFI Installer, and Apt
 #
 
 FALLBACKS_COMPAT_VERSIONS=''
@@ -9,9 +9,11 @@ PKGS_SPECS_TABLE='
 yes|acl|libacl1|exe,dev,doc>null,nls>null||deps:yes
 yes|alsa-lib|libasound2,libasound2-data,libasound2-dev,alsa-topology-conf,alsa-ucm-conf|exe,dev,doc>null,nls>null||deps:yes
 yes|alsa-utils|alsa-utils|exe,dev>null,doc>null,nls>null||deps:yes
+yes|apt|apt,debian-archive-keyring|exe,dev>null,doc>null,nls>null||deps:yes
 yes|base-files|base-files|exe>null,dev>null,doc>null,nls>null
 yes|bash|bash|exe,dev>null,doc>null,nls>null||deps:yes
 yes|bc|bc|exe,dev>null,doc>null,nls>null||deps:yes
+yes|bluez|bluez|exe,dev>null,doc>null,nls>null||deps:yes
 yes|bzip2|bzip2|exe,dev>null,doc>null,nls>null||deps:yes
 yes|ca-certificates|ca-certificates|exe,dev>null,doc>null,nls>null||deps:yes
 yes|coreutils|coreutils|exe,dev>null,doc>null,nls>null||deps:yes
@@ -22,25 +24,31 @@ yes|dbus|dbus,dbus-x11|exe,dev>null,doc>null,nls>null||deps:yes
 yes|debianutils|debianutils|exe,dev>null,doc>null,nls>null||deps:yes
 yes|dhcpcd|dhcpcd|exe,dev>null,doc>null,nls>null||deps:yes
 yes|diffutils|diffutils|exe,dev>null,doc>null,nls>null||deps:yes
+yes|dmidecode|dmidecode|exe,dev>null,doc>null,nls>null||deps:yes
 yes|dosfstools|dosfstools|exe,dev>null,doc>null,nls>null||deps:yes
 yes|dpkg-deb|dpkg|exe,dev>null,doc>null,nls>null||deps:yes
 yes|e2fsprogs|e2fsprogs|exe,dev>null,doc>null,nls>null||deps:yes
 yes|exfatprogs|exfatprogs|exe,dev>null,doc>null,nls>null||deps:yes
 yes|file|file,libmagic-mgc|exe,dev>null,doc>null,nls>null||deps:yes
 yes|findutils|findutils|exe,dev>null,doc>null,nls>null||deps:yes
+yes|firefox-esr|firefox-esr|exe,dev>null,doc>null,nls>null||deps:yes
 yes|fontconfig|fontconfig,fontconfig-config,libfontconfig1|exe,dev,doc>null,nls>null||deps:yes
 yes|fonts-dejavu-core|fonts-dejavu-core|exe,dev>null,doc>null,nls>null||deps:yes
 yes|fonts-inter|fonts-inter|exe,dev>null,doc>null,nls>null||deps:yes
 yes|fonts-jetbrains-mono|fonts-jetbrains-mono|exe,dev>null,doc>null,nls>null||deps:yes
 yes|freetype|libfreetype6,libfreetype-dev|exe,dev,doc>null,nls>null||deps:yes
 yes|gawk|gawk|exe,dev>null,doc>null,nls>null||deps:yes
+yes|gdisk|gdisk|exe,dev>null,doc>null,nls>null||deps:yes
 yes|glibc|libc-bin,libc6,libc6-dev,tzdata|exe,dev,doc>null,nls>null||deps:yes
 yes|glibc_locales|locales|exe,dev>null,doc>null,nls>null||deps:yes
 yes|grep|grep|exe,dev>null,doc>null,nls>null||deps:yes
+yes|grub2|grub2-common,grub-common,grub-pc-bin,grub-efi-ia32-bin|exe,dev>null,doc>null,nls>null||deps:yes
 yes|gzip|gzip|exe,dev>null,doc>null,nls>null||deps:yes
 yes|init-system-helpers|init-system-helpers|exe>null,dev>null,doc>null,nls>null
 yes|iproute2|iproute2|exe,dev>null,doc>null,nls>null||deps:yes
+yes|iptables|iptables|exe,dev>null,doc>null,nls>null||deps:yes
 yes|iputils-ping|iputils-ping|exe,dev>null,doc>null,nls>null||deps:yes
+yes|iw|iw|exe,dev>null,doc>null,nls>null||deps:yes
 yes|jq|jq,libjq1|exe,dev>null,doc>null,nls>null||deps:yes
 yes|kbd|kbd|exe,dev>null,doc>null,nls>null||deps:yes
 yes|kmod|kmod,libkmod2|exe,dev>null,doc>null,nls>null||deps:yes
@@ -63,6 +71,7 @@ yes|procps|procps|exe,dev>null,doc>null,nls>null||deps:yes
 yes|psmisc|psmisc|exe,dev>null,doc>null,nls>null||deps:yes
 yes|qt5-base|libqt5core5a,libqt5gui5,libqt5widgets5,libqt5network5,libqt5dbus5,libqt5svg5,libqt5x11extras5,qtbase5-dev,libqt5svg5-dev,libqt5x11extras5-dev|exe,dev,doc>null,nls>null||deps:yes
 yes|readline|libreadline8,readline-common|exe,dev>null,doc>null,nls>null||deps:yes
+yes|rfkill|rfkill|exe,dev>null,doc>null,nls>null||deps:yes
 yes|sed|sed|exe,dev>null,doc>null,nls>null||deps:yes
 yes|7zip|7zip|exe,dev>null,doc>null,nls>null||deps:yes
 yes|shared-mime-info|shared-mime-info|exe,dev>null,doc>null,nls>null||deps:yes
@@ -74,7 +83,9 @@ yes|unzip|unzip|exe,dev>null,doc>null,nls>null||deps:yes
 yes|usbutils|usbutils|exe,dev>null,doc>null,nls>null||deps:yes
 yes|util-linux|util-linux,mount,libuuid1,libblkid1,libmount1,libsmartcols1|exe,dev>null,doc>null,nls>null||deps:yes
 yes|wget|wget|exe,dev>null,doc>null,nls>null||deps:yes
+yes|wpasupplicant|wpasupplicant|exe,dev>null,doc>null,nls>null||deps:yes
 yes|xclip|xclip|exe,dev>null,doc>null,nls>null||deps:yes
+yes|xinput|xinput|exe,dev>null,doc>null,nls>null||deps:yes
 yes|xorg_base_new|xinit,x11-xserver-utils,x11-xkb-utils,x11-utils,xkb-data,xauth,x11-common,libx11-6,libx11-dev,libx11-xcb1,libxext6,libxext-dev,libxrender1,libxrandr2,libxfixes3,libxi6,libxcursor1,libxinerama1,libxkbcommon0,libxkbcommon-x11-0,libxcb-icccm4,libxcb-image0,libxcb-keysyms1,libxcb-randr0,libxcb-render-util0,libxcb-shape0,libxcb-xinerama0,libxcb-xkb1,libxcb-xfixes0,libgl1|exe,dev,doc>null,nls>null||deps:yes
 yes|xserver_xorg|xserver-xorg-core,xserver-xorg-input-libinput,xserver-xorg-input-evdev,xserver-xorg-video-vesa,xserver-xorg-video-fbdev,xserver-xorg-video-qxl,xserver-xorg-video-cirrus|exe,dev>null,doc>null,nls>null||deps:yes
 yes|xz|xz-utils,liblzma5|exe,dev>null,doc>null,nls>null||deps:yes

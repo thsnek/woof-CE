@@ -1,0 +1,325 @@
+#!/bin/sh
+# velqi-install-backend — Real disk partitioning, A/B OS deployment & BIOS+UEFI GRUB2 installer for Velqi OS 0.2.0
+set -eu
+
+progress() {
+    echo "PROGRESS:$1:$2"
+}
+
+die() {
+    echo "ERROR:$1" >&2
+    exit 1
+}
+
+detect_firmware() {
+    if [ -d /sys/firmware/efi ]; then
+        echo "uefi"
+    else
+        echo "bios"
+    fi
+}
+
+find_live_source() {
+    for d in \
+        "${VELQI_SOURCE_DIR:-}" \
+        /initrd/mnt/pdrv \
+        /initrd/mnt/pdrv/slot_a \
+        /initrd/mnt/pdrv/slot_b \
+        /initrd/mnt/dev_save \
+        /initrd/mnt/dev_save/slot_a \
+        /initrd/mnt/dev_save/slot_b \
+        /initrd/mnt/dev_ro2 \
+        /mnt/cdrom \
+        /mnt/sr0 \
+        /boot/slot_a; do
+        [ -n "$d" ] && [ -f "$d/vmlinuz" ] && [ -f "$d/initrd.gz" ] && { echo "$d"; return 0; }
+    done
+    # Try mounting /dev/sr0 read-only if live ISO wasn't kept mounted
+    if [ -b /dev/sr0 ]; then
+        mkdir -p /tmp/velqi-live-src
+        if mount -o ro /dev/sr0 /tmp/velqi-live-src 2>/dev/null; then
+            if [ -f /tmp/velqi-live-src/vmlinuz ] && [ -f /tmp/velqi-live-src/initrd.gz ]; then
+                echo "/tmp/velqi-live-src"
+                return 0
+            fi
+        fi
+    fi
+    echo ""
+}
+
+part_path() {
+    disk="$1"
+    num="$2"
+    case "$disk" in
+        *nvme*|*mmcblk*|*loop*) echo "${disk}p${num}" ;;
+        *) echo "${disk}${num}" ;;
+    esac
+}
+
+write_grub_cfg() {
+    cfg_path="$1"
+    ver="$2"
+    arch="$3"
+    data_uuid="$4"
+    cat > "$cfg_path" <<EOF
+set default="0"
+set timeout=3
+set menu_color_normal=white/black
+set menu_color_highlight=black/light-gray
+
+if loadfont /boot/grub/fonts/unicode.pf2 ; then
+  set gfxmode=auto
+  set gfxpayload=keep
+  insmod all_video
+  insmod gfxterm
+  insmod png
+  terminal_output gfxterm
+  if [ -f /boot/grub/velqi-splash.png ]; then
+    background_image /boot/grub/velqi-splash.png
+  fi
+fi
+
+menuentry "Velqi OS ${ver} (${arch})" {
+  search --no-floppy --label --set=root VELQI_SYS
+  linux /slot_a/vmlinuz pmedia=atahd psubdir=/slot_a psave=${data_uuid}:/velqisave pfix=fsck,nocopy quiet loglevel=3 vt.global_cursor_default=0
+  initrd /slot_a/initrd.gz
+}
+
+submenu "Advanced Options for Velqi OS ${ver}" {
+  menuentry "Velqi OS ${ver} (Verbose Boot Logs)" {
+    search --no-floppy --label --set=root VELQI_SYS
+    linux /slot_a/vmlinuz pmedia=atahd psubdir=/slot_a psave=${data_uuid}:/velqisave pfix=fsck,nocopy loglevel=7
+    initrd /slot_a/initrd.gz
+  }
+  menuentry "Velqi OS ${ver} (Safe Graphics Mode)" {
+    search --no-floppy --label --set=root VELQI_SYS
+    linux /slot_a/vmlinuz pmedia=atahd psubdir=/slot_a psave=${data_uuid}:/velqisave nomodeset pfix=nox
+    initrd /slot_a/initrd.gz
+  }
+  menuentry "Velqi OS ${ver} (Recovery — RAM Only, No Save)" {
+    search --no-floppy --label --set=root VELQI_SYS
+    linux /slot_a/vmlinuz pmedia=atahd psubdir=/slot_a pfix=ram
+    initrd /slot_a/initrd.gz
+  }
+  menuentry "Velqi OS ${ver} (Recovery Console)" {
+    search --no-floppy --label --set=root VELQI_SYS
+    linux /slot_a/vmlinuz pmedia=atahd psubdir=/slot_a pfix=ram,nox console=ttyS0,115200 console=tty0
+    initrd /slot_a/initrd.gz
+  }
+  menuentry "Velqi OS ${ver} (Rollback — Previous System Slot B)" {
+    search --no-floppy --label --set=root VELQI_SYS
+    linux /slot_b/vmlinuz pmedia=atahd psubdir=/slot_b psave=${data_uuid}:/velqisave pfix=fsck,nocopy quiet loglevel=3
+    initrd /slot_b/initrd.gz
+  }
+}
+EOF
+}
+
+cmd_probe() {
+    fw="$(detect_firmware)"
+    ram_mb="$(awk '/MemTotal:/ {printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 0)"
+    src="$(find_live_source)"
+    arch="$(uname -m)"
+    disks_json="$(lsblk -J -b -o NAME,SIZE,MODEL,TYPE,FSTYPE,LABEL,MOUNTPOINT,RM 2>/dev/null || echo '{"blockdevices":[]}')"
+    printf '{"firmware":"%s","ram_mb":%s,"arch":"%s","source_dir":"%s","lsblk":%s}\n' \
+        "$fw" "$ram_mb" "$arch" "$src" "$disks_json"
+}
+
+cmd_install() {
+    MODE="guided"
+    DISK=""
+    SYS_PART=""
+    DATA_PART=""
+    ESP_PART=""
+    SOURCE_DIR=""
+    USERNAME=""
+    PASSWORD=""
+    HOSTNAME_VAL="velqi"
+    CONFIRMED=0
+
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --mode) MODE="$2"; shift 2 ;;
+            --disk) DISK="$2"; shift 2 ;;
+            --sys-part) SYS_PART="$2"; shift 2 ;;
+            --data-part) DATA_PART="$2"; shift 2 ;;
+            --esp-part) ESP_PART="$2"; shift 2 ;;
+            --source) SOURCE_DIR="$2"; shift 2 ;;
+            --username) USERNAME="$2"; shift 2 ;;
+            --password) PASSWORD="$2"; shift 2 ;;
+            --hostname) HOSTNAME_VAL="$2"; shift 2 ;;
+            --confirm-erase) CONFIRMED=1; shift ;;
+            *) die "Unknown option: $1" ;;
+        esac
+    done
+
+    [ "$CONFIRMED" -eq 1 ] || die "Refusing to modify disks without explicit --confirm-erase confirmation."
+    [ -n "$SOURCE_DIR" ] || SOURCE_DIR="$(find_live_source)"
+    [ -n "$SOURCE_DIR" ] && [ -f "$SOURCE_DIR/vmlinuz" ] && [ -f "$SOURCE_DIR/initrd.gz" ] || \
+        die "Live Velqi OS image files (vmlinuz, initrd.gz) not found. Specify --source <dir>."
+
+    progress 5 "Checking target storage and live source ($SOURCE_DIR)..."
+
+    if [ "$MODE" = "guided" ]; then
+        [ -n "$DISK" ] && [ -b "$DISK" ] || die "Target disk $DISK does not exist."
+        for mp in $(awk -v d="$DISK" '$1 ~ "^"d {print $2}' /proc/mounts 2>/dev/null || true); do
+            umount "$mp" 2>/dev/null || true
+        done
+        progress 15 "Creating hybrid BIOS + UEFI GPT partition table on $DISK..."
+        parted -s "$DISK" mklabel gpt
+        parted -s "$DISK" mkpart primary 1MiB 3MiB
+        parted -s "$DISK" set 1 bios_grub on
+        parted -s "$DISK" mkpart ESP fat32 3MiB 131MiB
+        parted -s "$DISK" set 2 esp on
+        parted -s "$DISK" mkpart primary ext4 131MiB 1667MiB
+        parted -s "$DISK" mkpart primary ext4 1667MiB 100%
+
+        partprobe "$DISK" 2>/dev/null || blockdev --rereadpt "$DISK" 2>/dev/null || true
+        sleep 1
+
+        ESP_PART="$(part_path "$DISK" 2)"
+        SYS_PART="$(part_path "$DISK" 3)"
+        DATA_PART="$(part_path "$DISK" 4)"
+
+        progress 28 "Formatting EFI, VELQI_SYS, and VELQI_DATA filesystems..."
+        mkfs.vfat -F 32 -n VELQI_ESP "$ESP_PART" >/dev/null
+        mkfs.ext4 -F -O ^64bit,^metadata_csum -L VELQI_SYS "$SYS_PART" >/dev/null
+        mkfs.ext4 -F -O ^64bit,^metadata_csum -L VELQI_DATA "$DATA_PART" >/dev/null
+    else
+        [ -n "$SYS_PART" ] && [ -b "$SYS_PART" ] || die "System partition $SYS_PART does not exist."
+        [ -n "$DATA_PART" ] && [ -b "$DATA_PART" ] || die "Data partition $DATA_PART does not exist."
+        [ -n "$DISK" ] || DISK="/dev/$(lsblk -no PKNAME "$SYS_PART" | head -n 1)"
+        umount "$SYS_PART" 2>/dev/null || true
+        umount "$DATA_PART" 2>/dev/null || true
+        progress 25 "Formatting selected partitions ($SYS_PART, $DATA_PART)..."
+        mkfs.ext4 -F -O ^64bit,^metadata_csum -L VELQI_SYS "$SYS_PART" >/dev/null
+        mkfs.ext4 -F -O ^64bit,^metadata_csum -L VELQI_DATA "$DATA_PART" >/dev/null
+        if [ -n "$ESP_PART" ] && [ -b "$ESP_PART" ]; then
+            umount "$ESP_PART" 2>/dev/null || true
+        fi
+    fi
+
+    MNT_BASE="/tmp/velqi-install-mnt"
+    MNT_SYS="$MNT_BASE/sys"
+    MNT_DATA="$MNT_BASE/data"
+    MNT_ESP="$MNT_BASE/esp"
+    mkdir -p "$MNT_SYS" "$MNT_DATA" "$MNT_ESP"
+
+    cleanup() {
+        sync 2>/dev/null || true
+        umount "$MNT_ESP" 2>/dev/null || true
+        umount "$MNT_DATA" 2>/dev/null || true
+        umount "$MNT_SYS" 2>/dev/null || true
+    }
+    trap cleanup EXIT
+
+    mount "$SYS_PART" "$MNT_SYS"
+    mount "$DATA_PART" "$MNT_DATA"
+    if [ -n "$ESP_PART" ] && [ -b "$ESP_PART" ]; then
+        mount "$ESP_PART" "$MNT_ESP" 2>/dev/null || true
+    fi
+
+    progress 42 "Copying immutable Velqi OS system image to Slot A..."
+    mkdir -p "$MNT_SYS/slot_a" "$MNT_SYS/slot_b" "$MNT_SYS/boot/grub" "$MNT_SYS/boot/grub/fonts"
+    for f in vmlinuz initrd.gz puppy_*.sfs zdrv_*.sfs fdrv_*.sfs; do
+        for match in "$SOURCE_DIR"/$f; do
+            [ -f "$match" ] || continue
+            cp -a "$match" "$MNT_SYS/slot_a/"
+        done
+    done
+
+    progress 62 "Populating redundant rollback image in Slot B..."
+    cp -a "$MNT_SYS/slot_a/." "$MNT_SYS/slot_b/"
+
+    VER="$(cat /etc/velqi/version 2>/dev/null || echo 0.2.0)"
+    ARCH="$(uname -m)"
+    echo "slot_a" > "$MNT_SYS/boot/active_slot"
+    echo "slot_b" > "$MNT_SYS/boot/rollback_slot"
+
+    DATA_UUID="$(blkid -s UUID -o value "$DATA_PART")"
+    cat > "$MNT_SYS/SAVESPEC" <<EOF
+SS_ID='${DATA_UUID}'
+SS_DIR='/'
+SS_MEDIA='atahd'
+EOF
+    cp "$MNT_SYS/SAVESPEC" "$MNT_SYS/slot_a/SAVESPEC"
+    cp "$MNT_SYS/SAVESPEC" "$MNT_SYS/slot_b/SAVESPEC"
+
+    progress 75 "Configuring persistent user data, hostname, and first-time setup..."
+    SAVE_DIR="$MNT_DATA/velqisave"
+    mkdir -p "$SAVE_DIR/etc" "$SAVE_DIR/var/lib/velqi" "$SAVE_DIR/opt/velqi/apps" "$MNT_DATA/velqi-updates"
+    echo "$HOSTNAME_VAL" > "$SAVE_DIR/etc/hostname"
+    touch "$SAVE_DIR/var/lib/velqi/needs-setup"
+
+    if [ -n "$USERNAME" ] && [ "$USERNAME" != "root" ]; then
+        mkdir -p "$SAVE_DIR/etc/velqi"
+        printf 'INITIAL_USER="%s"\n' "$USERNAME" > "$SAVE_DIR/etc/velqi/initial-user.conf"
+        chmod 600 "$SAVE_DIR/etc/velqi/initial-user.conf"
+        if [ -n "$PASSWORD" ]; then
+            printf 'INITIAL_PASS="%s"\n' "$PASSWORD" >> "$SAVE_DIR/etc/velqi/initial-user.conf"
+        fi
+    fi
+
+    progress 85 "Installing Velqi graphical GRUB2 bootloader (BIOS & UEFI)..."
+    [ -f /usr/share/grub/unicode.pf2 ] && cp /usr/share/grub/unicode.pf2 "$MNT_SYS/boot/grub/fonts/" || true
+    [ -f /usr/share/velqi/boot/velqi-splash.png ] && cp /usr/share/velqi/boot/velqi-splash.png "$MNT_SYS/boot/grub/" || true
+    write_grub_cfg "$MNT_SYS/boot/grub/grub.cfg" "$VER" "$ARCH" "$DATA_UUID"
+
+    BOOT_INSTALLED=0
+    # 1. Install Legacy BIOS GRUB2 if grub-pc modules are available
+    if command -v grub-install >/dev/null 2>&1 && [ -d /usr/lib/grub/i386-pc ] && [ -n "$DISK" ]; then
+        if grub-install --target=i386-pc --boot-directory="$MNT_SYS/boot" --recheck "$DISK" >/dev/null 2>&1; then
+            echo "Installed GRUB2 Legacy BIOS bootloader on $DISK"
+            BOOT_INSTALLED=1
+        fi
+    fi
+
+    # 2. Install UEFI GRUB2 (x86_64-efi and/or i386-efi) into ESP
+    if [ -n "$ESP_PART" ] && mountpoint -q "$MNT_ESP" 2>/dev/null; then
+        mkdir -p "$MNT_ESP/EFI/BOOT" "$MNT_ESP/boot/grub"
+        cp "$MNT_SYS/boot/grub/grub.cfg" "$MNT_ESP/boot/grub/grub.cfg"
+        if command -v grub-install >/dev/null 2>&1 && [ -d /usr/lib/grub/x86_64-efi ]; then
+            if grub-install --target=x86_64-efi --efi-directory="$MNT_ESP" --boot-directory="$MNT_SYS/boot" \
+                --removable --no-nvram --bootloader-id=VELQI >/dev/null 2>&1; then
+                echo "Installed GRUB2 UEFI (x86_64-efi) bootloader to $ESP_PART"
+                BOOT_INSTALLED=1
+            fi
+        fi
+        if command -v grub-install >/dev/null 2>&1 && [ -d /usr/lib/grub/i386-efi ]; then
+            if grub-install --target=i386-efi --efi-directory="$MNT_ESP" --boot-directory="$MNT_SYS/boot" \
+                --removable --no-nvram --bootloader-id=VELQI >/dev/null 2>&1; then
+                echo "Installed GRUB2 UEFI (i386-efi) bootloader to $ESP_PART"
+                BOOT_INSTALLED=1
+            fi
+        fi
+    fi
+
+    # Fallback: EXTLINUX if GRUB2 wasn't available
+    if [ "$BOOT_INSTALLED" -eq 0 ] && command -v extlinux >/dev/null 2>&1; then
+        mkdir -p "$MNT_SYS/boot"
+        cat > "$MNT_SYS/boot/extlinux.conf" <<EOF
+DEFAULT velqi_a
+PROMPT 0
+TIMEOUT 50
+LABEL velqi_a
+  KERNEL /slot_a/vmlinuz
+  APPEND initrd=/slot_a/initrd.gz pmedia=atahd psubdir=/slot_a quiet
+LABEL velqi_rollback
+  KERNEL /slot_b/vmlinuz
+  APPEND initrd=/slot_b/initrd.gz pmedia=atahd psubdir=/slot_b quiet
+EOF
+        extlinux --install "$MNT_SYS/boot" >/dev/null 2>&1 && BOOT_INSTALLED=1
+    fi
+
+    [ "$BOOT_INSTALLED" -eq 1 ] || die "Failed to install GRUB2 or EXTLINUX bootloader."
+
+    sync
+    progress 100 "Installation complete. You may now reboot into Velqi OS."
+    echo "SUCCESS:Installed Velqi OS ${VER} onto ${DISK:-$SYS_PART}"
+}
+
+case "${1:-probe}" in
+    --probe|probe) cmd_probe ;;
+    --install|install) shift; cmd_install "$@" ;;
+    *) die "Usage: velqi-install-backend [--probe | --install ...]" ;;
+esac

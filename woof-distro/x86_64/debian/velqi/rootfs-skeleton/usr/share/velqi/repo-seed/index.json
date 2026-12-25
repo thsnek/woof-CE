@@ -1,0 +1,95 @@
+{
+  "schema": 2,
+  "repository": "Velqi OS 0.2.0 App & Driver Catalog",
+  "updated_at": "2026-12-25T20:40:00Z",
+  "packages": [
+    {
+      "id": "chromium",
+      "name": "Chromium",
+      "version": "131",
+      "arch": "x86_64",
+      "category": "Internet",
+      "icon": "browser",
+      "deb_package": "chromium",
+      "description": "Open-source Chromium web browser from Debian Bookworm (alternative to default Firefox ESR).",
+      "size": 84000000
+    },
+    {
+      "id": "epiphany",
+      "name": "GNOME Web (Epiphany)",
+      "version": "43.1",
+      "arch": "all",
+      "category": "Internet",
+      "icon": "browser",
+      "deb_package": "epiphany-browser",
+      "description": "Lightweight WebKitGTK web browser suitable for lower-memory systems.",
+      "size": 19000000
+    },
+    {
+      "id": "velqi-htop",
+      "name": "htop",
+      "version": "3.2.2",
+      "arch": "all",
+      "category": "Developer",
+      "icon": "sysmon",
+      "deb_package": "htop",
+      "description": "Interactive terminal process viewer and system resource monitor.",
+      "size": 165000
+    },
+    {
+      "id": "velqi-nano",
+      "name": "GNU nano",
+      "version": "7.2",
+      "arch": "all",
+      "category": "Developer",
+      "icon": "terminal",
+      "deb_package": "nano",
+      "description": "Friendly, lightweight terminal text editor for configuration files and scripts.",
+      "size": 680000
+    },
+    {
+      "id": "mpv",
+      "name": "mpv Media Player",
+      "version": "0.35.1",
+      "arch": "all",
+      "category": "Media",
+      "icon": "gallery",
+      "deb_package": "mpv",
+      "description": "Minimalist high-performance audio and video player tuned for desktop and VM playback.",
+      "size": 12400000
+    },
+    {
+      "id": "featherpad",
+      "name": "FeatherPad",
+      "version": "1.3.5",
+      "arch": "all",
+      "category": "Productivity",
+      "icon": "notes",
+      "deb_package": "featherpad",
+      "description": "Tabbed Qt5 plain-text and Markdown editor with syntax highlighting and search.",
+      "size": 3180000
+    },
+    {
+      "id": "velqi-firmware-free",
+      "name": "Linux Free Firmware Pack",
+      "version": "20230210",
+      "arch": "all",
+      "category": "Drivers",
+      "icon": "settings",
+      "deb_package": "firmware-linux-free",
+      "description": "Open-source kernel firmware blobs for network, storage, and audio hardware.",
+      "size": 280000
+    },
+    {
+      "id": "velqi-printing-cups",
+      "name": "CUPS Printing Support",
+      "version": "2.4.2",
+      "arch": "all",
+      "category": "Drivers",
+      "icon": "settings",
+      "deb_package": "cups",
+      "description": "Standard Linux printing system (CUPS) for USB and network IPP printers.",
+      "size": 14500000
+    }
+  ]
+}

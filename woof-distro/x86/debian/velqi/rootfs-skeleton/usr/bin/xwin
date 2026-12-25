@@ -1,17 +1,43 @@
 #!/bin/sh
-# Velqi OS streamlined X11 launcher (replaces legacy Puppy xwin wizards)
+# Velqi OS 0.2.0 streamlined X11 launcher (supports KMS/DRM and UEFI efifb/fbdev seamlessly)
 
 [ -z "$DISPLAY" ] || exit 0
 command -v Xorg >/dev/null 2>&1 || exit 1
 
 cd "$HOME" || true
-
 [ ! -e /usr/bin/X ] && ln -snf Xorg /usr/bin/X 2>/dev/null || true
 
 # Respect pfix=nox boot parameter
 if grep -qw 'pfix=.*nox' /proc/cmdline 2>/dev/null; then
   echo "Velqi OS: pfix=nox active, staying on console."
   exit 0
+fi
+
+# On UEFI systems without a kernel KMS driver (e.g. efifb / QEMU OVMF -vga std),
+# swap out the modesetting OutputClass and configure fbdev on /dev/fb0 explicitly.
+FBDEV_CONF="/etc/X11/xorg.conf.d/99-velqi-fbdev.conf"
+OPT_CONF="/etc/X11/xorg.conf.d/10-velqi-opt.conf"
+OPT_BAK="/etc/X11/xorg.conf.d/10-velqi-opt.conf.disabled"
+if [ -e /dev/dri/card0 ]; then
+  rm -f "$FBDEV_CONF" 2>/dev/null || true
+  [ -f "$OPT_BAK" ] && mv -f "$OPT_BAK" "$OPT_CONF" 2>/dev/null || true
+elif [ -e /dev/fb0 ] && [ -d /sys/firmware/efi ]; then
+  mkdir -p /etc/X11/xorg.conf.d 2>/dev/null || true
+  [ -f "$OPT_CONF" ] && mv -f "$OPT_CONF" "$OPT_BAK" 2>/dev/null || true
+  cat > "$FBDEV_CONF" <<'EOF'
+Section "Module"
+    Disable "glx"
+EndSection
+
+Section "Device"
+    Identifier "Velqi UEFI Framebuffer"
+    Driver "fbdev"
+    Option "fbdev" "/dev/fb0"
+EndSection
+EOF
+else
+  rm -f "$FBDEV_CONF" 2>/dev/null || true
+  [ -f "$OPT_BAK" ] && mv -f "$OPT_BAK" "$OPT_CONF" 2>/dev/null || true
 fi
 
 UP="$(awk '{print $1}' /proc/uptime 2>/dev/null || echo 0)"

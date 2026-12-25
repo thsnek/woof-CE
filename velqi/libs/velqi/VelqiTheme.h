@@ -82,6 +82,11 @@ public:
     QString seedHex() const { return m_seedHex; }
     QString activeSeedHex() const { return m_activeSeedHex; }
     QString wallpaper() const { return m_wallpaper; }
+    qreal fontScale() const { return m_fontScale; }
+    bool highContrast() const { return m_highContrast; }
+    bool reducedMotion() const { return m_reducedMotion; }
+    int iconSizePreset() const { return m_iconSizePreset; } // 0=Compact, 1=Standard, 2=Large
+    QString fontFamily() const { return m_fontFamily; }
     const Palette &palette() const { return m_palette; }
 
     QFont font(TypeRole role) const;
@@ -90,6 +95,11 @@ public:
     void setDynamicColor(bool enabled, bool persist = true);
     void setSeed(const QString &hex, bool persist = true);
     void setWallpaper(const QString &path, bool persist = true);
+    void setFontScale(qreal scale, bool persist = true);
+    void setHighContrast(bool enabled, bool persist = true);
+    void setReducedMotion(bool enabled, bool persist = true);
+    void setIconSizePreset(int preset, bool persist = true);
+    void setFontFamily(const QString &family, bool persist = true);
     void reload();
     void applyToApplication();
 
@@ -112,6 +122,11 @@ private:
     QString m_seedHex = QStringLiteral("#6D9B80");
     QString m_activeSeedHex = QStringLiteral("#6D9B80");
     QString m_wallpaper;
+    qreal m_fontScale = 1.0;
+    bool m_highContrast = false;
+    bool m_reducedMotion = false;
+    int m_iconSizePreset = 1;
+    QString m_fontFamily = QStringLiteral("Inter");
     Palette m_palette;
     mutable QString m_cachedStyleSheet;
     mutable QString m_lastAppliedStyleSheet;

@@ -1,0 +1,34 @@
+#!/bin/sh
+# Velqi OS minimal network service (loopback + automatic DHCP on virtual/wired NICs)
+
+case "$1" in
+  start)
+    ip link set lo up 2>/dev/null || ifconfig lo up 2>/dev/null
+    if command -v velqi-netmgr >/dev/null 2>&1; then
+      velqi-netmgr autoconnect >/dev/null 2>&1 &
+    else
+      for iface in /sys/class/net/*; do
+        name="${iface##*/}"
+        [ "$name" = "lo" ] && continue
+        ip link set "$name" up 2>/dev/null || true
+      done
+      if command -v dhcpcd >/dev/null 2>&1; then
+        dhcpcd -b -q 2>/dev/null &
+      fi
+    fi
+    if command -v velqi-firewall >/dev/null 2>&1; then
+      velqi-firewall apply >/dev/null 2>&1 || true
+    fi
+    ;;
+  stop)
+    if command -v dhcpcd >/dev/null 2>&1; then
+      dhcpcd -x 2>/dev/null || true
+    fi
+    killall udhcpc 2>/dev/null || true
+    ;;
+  restart)
+    "$0" stop
+    sleep 1
+    "$0" start
+    ;;
+esac

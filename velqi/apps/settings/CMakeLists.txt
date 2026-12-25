@@ -1,3 +1,10 @@
-add_executable(velqi-settings main.cpp)
+add_executable(velqi-settings
+    SettingsWindow.h
+    main.cpp
+    PagesAppearanceDesktop.cpp
+    PagesHardwareNet.cpp
+    PagesSystemUsers.cpp
+    PageAbout.cpp
+)
 target_link_libraries(velqi-settings PRIVATE velqi)
 install(TARGETS velqi-settings DESTINATION bin)
