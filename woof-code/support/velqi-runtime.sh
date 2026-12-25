@@ -21,6 +21,17 @@ cp -a bdrv/usr/bin/{dpkg,dpkg-query,dpkg-deb,apt-get,apt-cache} "$root/usr/bin/"
 cp -a bdrv/etc/locale.gen "$root/etc/"
 echo 'LANG=en_US.UTF-8' > "$root/etc/default/locale"
 cp -a bdrv/usr/lib/locale "$root/usr/lib/"
+# Woof links these paths to its shared data directories. GNU cp refuses
+# to overlay a directory onto a symlink, even with no-clobber enabled.
+for path in etc/X11/xkb usr/lib/terminfo; do
+    if [ -L "$root/$path" ] && [ -d "bdrv/$path" ]; then
+        target=$(realpath -m "$root/$path")
+        [[ "$target" = "$PWD/$root/"* ]] || { echo "Bad target for $path: $target" >&2; exit 1; }
+        mkdir -p "$target"
+        cp -an "bdrv/$path/." "$target/"
+        rm -rf "bdrv/$path"
+    fi
+done
 cp -an bdrv/. "$root/"
 chroot "$root" ldconfig
 chroot "$root" glib-compile-schemas /usr/share/glib-2.0/schemas

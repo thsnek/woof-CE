@@ -135,7 +135,8 @@ cmd_list_json() (
     trap 'rm -rf "$tmp"' EXIT
     arch="$(dpkg --print-architecture)"
     catalog > "$tmp/catalog"
-    mapfile -t names < <(jq -r '.[] | .deb_package // empty | select(test("^[a-z0-9][a-z0-9+.-]+$"))' "$tmp/catalog")
+    jq -r '.[] | .deb_package // empty | select(test("^[a-z0-9][a-z0-9+.-]+$"))' "$tmp/catalog" > "$tmp/names"
+    mapfile -t names < "$tmp/names"
     # One APT process selects policy candidates for the native architecture.
     LC_ALL=C apt-cache --no-all-versions show "${names[@]}" > "$tmp/records"
     dpkg-query -W -f='${Package}\t${Architecture}\t${db:Status-Status}\t${Version}\n' |

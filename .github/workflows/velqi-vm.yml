@@ -11,6 +11,13 @@ on:
     branches: [velqi-0.2.1]
     paths:
       - 'tests/velqi/**'
+      - 'velqi/**'
+      - 'scripts/**'
+      - 'woof-code/support/velqi-runtime.sh'
+      - 'woof-code/support/bdrv.sh'
+      - 'woof-code/3builddistro'
+      - 'woof-distro/x86*/debian/velqi/**'
+      - '.github/workflows/velqi-build.yml'
       - '.github/workflows/velqi-vm.yml'
 
 permissions:
@@ -37,7 +44,11 @@ jobs:
         run: |
           if [ -z "$RUN_ID" ]; then
             source_sha=$(git log -1 --format=%H -- velqi woof-code woof-distro scripts .github/workflows/velqi-build.yml)
-            RUN_ID=$(gh run list --workflow velqi-build.yml --commit "$source_sha" --limit 1 --json databaseId --jq '.[0].databaseId')
+            for attempt in {1..12}; do
+              RUN_ID=$(gh run list --workflow velqi-build.yml --commit "$source_sha" --limit 1 --json databaseId --jq '.[0].databaseId')
+              [[ "$RUN_ID" =~ ^[0-9]+$ ]] && break
+              sleep 5
+            done
           fi
           [[ "$RUN_ID" =~ ^[0-9]+$ ]]
           echo "run=$RUN_ID" >> "$GITHUB_OUTPUT"

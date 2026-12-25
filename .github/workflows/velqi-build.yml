@@ -10,6 +10,9 @@ on:
       - 'woof-distro/x86_64/debian/velqi/**'
       - 'woof-distro/x86/debian/velqi/**'
       - 'woof-code/rootfs-petbuilds/velqi-desktop/**'
+      - 'woof-code/support/velqi-runtime.sh'
+      - 'woof-code/support/bdrv.sh'
+      - 'woof-code/3builddistro'
       - 'scripts/**'
       - '.github/workflows/velqi-build.yml'
 
