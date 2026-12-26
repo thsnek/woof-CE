@@ -15,6 +15,7 @@ fi
 
 # On UEFI systems without a kernel KMS driver (e.g. efifb / QEMU OVMF -vga std),
 # swap out the modesetting OutputClass and configure fbdev on /dev/fb0 explicitly.
+SERVER=/usr/bin/Xorg
 FBDEV_CONF="/etc/X11/xorg.conf.d/99-velqi-fbdev.conf"
 OPT_CONF="/etc/X11/xorg.conf.d/10-velqi-opt.conf"
 OPT_BAK="/etc/X11/xorg.conf.d/10-velqi-opt.conf.disabled"
@@ -22,6 +23,9 @@ if [ -e /dev/dri/card0 ]; then
   rm -f "$FBDEV_CONF" 2>/dev/null || true
   [ -f "$OPT_BAK" ] && mv -f "$OPT_BAK" "$OPT_CONF" 2>/dev/null || true
 elif [ -e /dev/fb0 ] && [ -d /sys/firmware/efi ]; then
+  case "$(readlink /sys/class/graphics/fb0)" in
+    */devices/pci*/efi-framebuffer.0/graphics/fb0) SERVER=/usr/bin/velqi-efi-xorg ;;
+  esac
   mkdir -p /etc/X11/xorg.conf.d 2>/dev/null || true
   [ -f "$OPT_CONF" ] && mv -f "$OPT_CONF" "$OPT_BAK" 2>/dev/null || true
   cat > "$FBDEV_CONF" <<'EOF'
@@ -55,7 +59,7 @@ LOGFILE="/tmp/xerrs.log"
 
 rm -f /run/velqi-power-action
 while true; do
-  /usr/bin/xinit /root/.xinitrc -- /usr/bin/Xorg :0 -nolisten tcp -noreset -keeptty vt1 >"$LOGFILE" 2>&1
+  /usr/bin/xinit /root/.xinitrc -- "$SERVER" :0 -nolisten tcp -noreset -keeptty vt1 >"$LOGFILE" 2>&1
 
   if [ -f /run/velqi-power-action ]; then
     ACTION="$(cat /run/velqi-power-action)"

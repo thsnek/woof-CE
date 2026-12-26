@@ -1,0 +1,18 @@
+#!/bin/sh
+# Linux can parent efifb to PCI. Debian fbdevhw rejects that sysfs link
+# even though efifb is a platform device. Present its platform alias to
+# Xorg alone, preserving the original kernel device and all other links.
+exec unshare -m -- /bin/sh -ec '
+    mount --make-rprivate /
+    view=$(mktemp -d /run/velqi-graphics.XXXXXX)
+    for node in /sys/class/graphics/*; do
+        target=$(readlink -f "$node")
+        if [ "${node##*/}" = fb0 ]; then
+            target=/sys/bus/platform/devices/efi-framebuffer.0/graphics/fb0
+            test "$target" -ef "$node"
+        fi
+        ln -s "$target" "$view/"
+    done
+    mount --bind "$view" /sys/class/graphics
+    exec /usr/bin/Xorg "$@"
+' velqi-efi-xorg "$@"
