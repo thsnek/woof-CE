@@ -226,6 +226,15 @@ internal fun linkOrCopy(dest: Path, source: Path,
         e
     }
     try {
+        // The ARM64 runtime contains 43 names for one Mesa driver. Copying
+        // each alias adds nearly 1 GiB per runtime and per recovery snapshot.
+        if (source.parent.normalize() == dest.parent.normalize() &&
+            source.parent.fileName.toString() == "dri" &&
+            source.fileName.toString().endsWith("_dri.so") &&
+            dest.fileName.toString().endsWith("_dri.so")) {
+            Files.createSymbolicLink(dest, source.fileName)
+            return
+        }
         // Never replace an existing destination or follow a destination symlink.
         Files.copy(source, dest)
         if (source.toFile().canExecute() && !dest.toFile().setExecutable(true, true))
