@@ -498,7 +498,7 @@ private fun UpdatesSection(
         Text("Last successful check · "+if(checked==0L) "Never" else java.util.Date(checked).toString())
         Text(status)
         progress?.let { pr ->
-            LinearProgressIndicator(progress={ pr.fraction.coerceIn(0f,1f) },modifier=Modifier.fillMaxWidth())
+            if (pr.fraction==0f) LinearProgressIndicator(Modifier.fillMaxWidth()) else LinearProgressIndicator(progress={ pr.fraction.coerceIn(0f,1f) },modifier=Modifier.fillMaxWidth())
             Text(pr.detail+" "+if(pr.bytesPerSec>0) DeviceProbe.formatBytes(pr.bytesPerSec)+"/s" else "")
         }
         Button(enabled=!busy,onClick={ scope.launch { refresh() } }) { Text("Check again") }
@@ -515,7 +515,7 @@ private fun UpdatesSection(
             if(dev.velqios.desktop.runtime.newerVersion(m.runtime.version,prefs.runtimeVersion)) OutlinedButton(enabled=!busy,onClick={
                 scope.launch {
                     busy=true
-                    SessionManager.stopSession()
+                    SessionManager.stopForMaintenance()
                     installer.installFromGitHub { progress=it }.onSuccess { status="Runtime installed. Restart desktop."; offer=null; onChanged() }
                         .onFailure { status="Update failed: "+it.message }
                     progress=null
@@ -526,7 +526,7 @@ private fun UpdatesSection(
         if(installer.hasRollbackSnapshot()) OutlinedButton(enabled=!busy,onClick={
             scope.launch {
                 busy=true
-                SessionManager.stopSession()
+                SessionManager.stopForMaintenance()
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { installer.rollbackRuntime() }
                     .onSuccess { status="Restored runtime. Restart desktop."; onChanged() }
                     .onFailure { status="Recovery failed: "+it.message }
@@ -556,34 +556,30 @@ private fun RepairSection(
         }
 
         progress?.let { pr ->
-            LinearProgressIndicator(progress = { pr.fraction.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+            if (pr.fraction==0f) LinearProgressIndicator(Modifier.fillMaxWidth()) else LinearProgressIndicator(progress = { pr.fraction.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
             Text("${pr.stage.label}: ${pr.detail}", style = MaterialTheme.typography.labelMedium)
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
                 prefs.syncLinuxDesktopConfigs()
                 issues = installer.verifyInstallationIntegrity()
-            }) { Text("Verify Integrity") }
-            OutlinedButton(onClick = {
-                scope.launch {
-                    SessionManager.stopSession()
-                    installer.installFromGitHub { progress = it }
-                    issues = installer.verifyInstallationIntegrity()
-                }
-            }) { Text("Reinstall Runtime") }
-            OutlinedButton(onClick = {
-                onPickLocalRuntime { uri ->
-                    scope.launch {
-                        SessionManager.stopSession()
-                        installer.installFromLocalUri(uri) { progress = it }
-                        issues = installer.verifyInstallationIntegrity()
+            }) { Text("Verify integrity and sync settings") }
+            if (!RuntimePaths(context).isRuntimeInstalled()) {
+                OutlinedButton(onClick = {
+                    onPickLocalRuntime { uri ->
+                        scope.launch {
+                            SessionManager.stopForMaintenance()
+                            installer.installFromLocalUri(uri) { progress = it }
+                                .onSuccess { issues = installer.verifyInstallationIntegrity() }
+                                .onFailure { issues = listOf(it.message.orEmpty()) }
+                        }
                     }
-                }
-            }) { Text("Repair from Local File") }
+                }) { Text("Install local runtime archive") }
+            }
         }
         Text(
-            "Repairing or reinstalling the runtime never erases your personal files in /root.",
+            "Use Software Updates for signed runtime updates and snapshot recovery. Local archives are for fresh installations.",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -645,7 +641,10 @@ private fun ResetSection(context: Context, prefs: VelqiPrefs, onLaunchSetup: () 
     var confirmOpen by remember { mutableStateOf(false) }
     var preserveHome by remember { mutableStateOf(true) }
 
+    val scope = rememberCoroutineScope()
+    var resetError by remember { mutableStateOf("") }
     SettingsCard("Reset Linux runtime") {
+        if (resetError.isNotBlank()) Text(resetError,color=MaterialTheme.colorScheme.error)
         Text(
             "Removes the installed Debian ARM64 runtime and returns to the first-time setup wizard. You can choose whether to preserve your personal files in /root.",
             style = MaterialTheme.typography.bodyMedium,
@@ -677,9 +676,13 @@ private fun ResetSection(context: Context, prefs: VelqiPrefs, onLaunchSetup: () 
                 Button(
                     onClick = {
                         confirmOpen = false
-                        SessionManager.stopSession()
-                        RuntimeInstaller(context, RuntimePaths(context), prefs).resetRuntime(preserveHome)
-                        onLaunchSetup()
+                        scope.launch {
+                            SessionManager.stopForMaintenance()
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                RuntimeInstaller(context, RuntimePaths(context), prefs).resetRuntime(preserveHome)
+                            }.onSuccess { onLaunchSetup() }
+                             .onFailure { resetError=it.message.orEmpty() }
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                 ) { Text("Confirm Reset", color = MaterialTheme.colorScheme.onError) }

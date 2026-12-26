@@ -77,7 +77,13 @@ fun SetupWizardRoot(
     val hw = remember { DeviceProbe.probeHardware(context) }
     val scope = rememberCoroutineScope()
 
-    var step by remember { mutableIntStateOf(0) }
+    val setup = installer.settings
+    var step by remember { mutableIntStateOf(setup.getInt("setupStep",0).coerceIn(0,if(paths.isRuntimeInstalled()) 7 else 6)) }
+    val scroll = rememberScrollState()
+    androidx.compose.runtime.LaunchedEffect(step) {
+        setup.edit().putInt("setupStep",step).apply()
+        scroll.scrollTo(0)
+    }
     var inputMode by remember { mutableStateOf(prefs.inputMode) }
     var autoMouse by remember { mutableStateOf(prefs.autoDetectExternalMouse) }
     var sensitivity by remember { mutableFloatStateOf(prefs.gestureSensitivity) }
@@ -103,7 +109,7 @@ fun SetupWizardRoot(
     val startOnlineInstall: () -> Unit = {
         installJob?.cancel()
         installJob = scope.launch {
-            installer.installFromGitHub { prog -> installProgress = prog }
+            installer.installFromGitHub { prog -> installProgress = prog }.onFailure { if(installProgress.stage!=InstallStage.FAILED) installProgress=InstallProgress(InstallStage.FAILED,it.message.orEmpty()) }
         }
     }
 
@@ -149,7 +155,7 @@ fun SetupWizardRoot(
 
                     when (step) {
                         6 -> {
-                            val ready = installProgress.stage == InstallStage.COMPLETE || paths.isRuntimeInstalled()
+                            val ready = installProgress.stage == InstallStage.COMPLETE && paths.isRuntimeInstalled()
                             Button(
                                 onClick = { step = 7 },
                                 enabled = ready
@@ -158,7 +164,7 @@ fun SetupWizardRoot(
                             }
                         }
                         7 -> {
-                            Button(onClick = onLaunchDesktop) {
+                            Button(onClick = { setup.edit().remove("setupStep").apply(); onLaunchDesktop() }) {
                                 Text("Launch Desktop")
                             }
                         }
@@ -194,7 +200,7 @@ fun SetupWizardRoot(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll)
                 .padding(horizontal = 20.dp, vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -241,7 +247,7 @@ fun SetupWizardRoot(
                     progress = installProgress,
                     isRunning = installJob?.isActive == true,
                     onStartDownload = startOnlineInstall,
-                    onCancelDownload = { installJob?.cancel() },
+                    onCancelDownload = { installJob?.cancel(); installJob=null; installProgress=InstallProgress(InstallStage.IDLE,"Download paused. Retry to resume.") },
                     onImportLocal = startLocalInstall
                 )
                 7 -> CompletionStep(inputMode = inputMode, orientation = orientation)
@@ -521,7 +527,8 @@ private fun RuntimeInstallStep(
         Text(progress.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
         if (isRunning || progress.stage == InstallStage.COMPLETE) {
-            LinearProgressIndicator(
+            if (progress.fraction==0f) LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
+            else LinearProgressIndicator(
                 progress = { progress.fraction.coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth()
             )

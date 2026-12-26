@@ -266,7 +266,8 @@ private:
         // post stale rows, or treat a 16-bit surface as RGBA.
         if (buf.width != w || buf.height != h || buf.stride < w ||
             buf.format != WINDOW_FORMAT_RGBA_8888) {
-            if (buf.bits && buf.stride >= buf.width)
+            if (buf.bits && buf.height > 0 && buf.width > 0 && buf.stride >= buf.width &&
+                (buf.format == WINDOW_FORMAT_RGB_565 || buf.format == WINDOW_FORMAT_RGBA_8888))
                 std::memset(buf.bits, 0, size_t(buf.stride) * buf.height *
                     (buf.format == WINDOW_FORMAT_RGB_565 ? 2u : 4u));
             ANativeWindow_unlockAndPost(m_window);
@@ -627,7 +628,7 @@ private:
                         m_fbWidth.store(rw);
                         m_fbHeight.store(rhgt);
                         m_frameReady = false;
-            m_fb.assign(static_cast<size_t>(rw) * rhgt, 0xFF141617u);
+                        m_fb.assign(static_cast<size_t>(rw) * rhgt, 0xFF141617u);
                         sizeChanged = true;
                     } else if (enc == -308) {
                         // ExtendedDesktopSize pseudo-encoding
@@ -657,7 +658,7 @@ private:
                                 m_fbWidth.store(rw);
                                 m_fbHeight.store(rhgt);
                                 m_frameReady = false;
-            m_fb.assign(static_cast<size_t>(rw) * rhgt, 0xFF141617u);
+                                m_fb.assign(static_cast<size_t>(rw) * rhgt, 0xFF141617u);
                                 sizeChanged = true;
                             }
                         }

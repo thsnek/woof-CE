@@ -311,6 +311,11 @@ object SessionManager {
         VelqiSessionService.stop(appContext)
     }
 
+    suspend fun stopForMaintenance() = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        stopSession()
+        supervisorThread?.join(5000)
+    }
+
     fun restartSession() {
         val w = _state.value.desktopWidth.takeIf { it > 0 } ?: desiredW
         val h = _state.value.desktopHeight.takeIf { it > 0 } ?: desiredH

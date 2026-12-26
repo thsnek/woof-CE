@@ -304,7 +304,7 @@ class DesktopInputHandler(
                 if (trackpadDragging) {
                     displayBridge.sendPointer(cursorX.toInt(), cursorY.toInt(), 0)
                     trackpadDragging = false
-                } else if (!twoFingerActive && !movedBeyondSlop && !longPressTriggered &&
+                } else if (event.actionMasked==MotionEvent.ACTION_UP && !twoFingerActive && !movedBeyondSlop && !longPressTriggered &&
                     (event.eventTime - downTimeMs) < 300L
                 ) {
                     displayBridge.sendPointer(cursorX.toInt(), cursorY.toInt(), BTN_LEFT)
