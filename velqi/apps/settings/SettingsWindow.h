@@ -91,7 +91,7 @@ private:
     QMap<QString, int> m_pageIndex;
     QWidget *m_detailHost = nullptr;
     QWidget *m_compactBar = nullptr;
-    Velqi::Button *m_compactBackBtn = nullptr;
+    Velqi::IconButton *m_compactBackBtn = nullptr;
     QLabel *m_compactTitle = nullptr;
     QStackedWidget *m_stack = nullptr;
     QWidget *m_navHost = nullptr;

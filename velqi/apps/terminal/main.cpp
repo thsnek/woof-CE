@@ -1,3 +1,4 @@
+#include <QComboBox>
 #include <QGridLayout>
 #include "VelqiPlatform.h"
 #include "VelqiTheme.h"
@@ -227,6 +228,11 @@ public:
             if (auto *p = currentPane()) p->writeBytes(QApplication::clipboard()->text().toUtf8());
         });
 
+        m_sessions=new QComboBox(this);
+        m_sessions->setAccessibleName("Terminal sessions");
+        m_sessions->setMaximumWidth(160);
+        connect(m_sessions,QOverload<int>::of(&QComboBox::activated),this,[this](int i){selectTab(i);});
+        headerExtraLayout()->addWidget(m_sessions);
         headerExtraLayout()->addLayout(m_tabsLay);
         headerExtraLayout()->addWidget(newTabBtn);
         headerExtraLayout()->addStretch(1);
@@ -282,6 +288,7 @@ private:
         auto *btn = new Velqi::Button(QStringLiteral("bash %1").arg(++m_tabCounter), Velqi::Button::Tonal, this);
         btn->setMinimumHeight(28);
         m_tabBtns.append(btn);
+        m_sessions->addItem(btn->text());
         m_tabsLay->addWidget(btn);
 
         connect(btn, &QAbstractButton::clicked, this, [this, pane]() {
@@ -294,6 +301,7 @@ private:
                 m_stack->removeWidget(pane);
                 pane->deleteLater();
                 m_tabBtns.removeAll(btn);
+                m_sessions->removeItem(i);
                 m_tabsLay->removeWidget(btn);
                 btn->deleteLater();
                 if (m_stack->count() == 0) close();
@@ -303,7 +311,20 @@ private:
         selectTab(idx);
     }
 
+    QComboBox *m_sessions=nullptr;
+    void layoutTabs() {
+        if(!m_sessions) return;
+        const bool compact=m_tabBtns.size()*110+230>width();
+        m_sessions->setVisible(compact);
+        for(auto *tab:m_tabBtns) tab->setVisible(!compact);
+    }
+    void resizeEvent(QResizeEvent *event) override {
+        Velqi::Window::resizeEvent(event);
+        layoutTabs();
+    }
     void selectTab(int idx) {
+        layoutTabs();
+        m_sessions->setCurrentIndex(idx);
         m_stack->setCurrentIndex(idx);
         for (int i = 0; i < m_tabBtns.size(); ++i)
             m_tabBtns[i]->setStyleRole(i == idx ? Velqi::Button::Filled : Velqi::Button::Tonal);

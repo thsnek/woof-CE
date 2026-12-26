@@ -1,3 +1,4 @@
+#include <QComboBox>
 #include "VelqiIcon.h"
 #include "VelqiTheme.h"
 #include "VelqiWidgets.h"
@@ -20,7 +21,7 @@ class ArchiveWindow : public Velqi::Window {
 public:
     explicit ArchiveWindow(const QString &initialArchive)
         : Velqi::Window(QStringLiteral("Archive Manager"), QStringLiteral("archive"), QSize(780, 510)) {
-        auto *openBtn = new Velqi::Button(QStringLiteral("Open"), Velqi::Button::Tonal, this);
+        auto *openBtn = new Velqi::Button(QStringLiteral("Open"), Velqi::Button::Filled, this);
         auto *createBtn = new Velqi::Button(QStringLiteral("Compress folder"), Velqi::Button::Tonal, this);
         m_extractBtn = new Velqi::Button(QStringLiteral("Extract all"), Velqi::Button::Filled, this);
         m_extractBtn->setEnabled(false);
@@ -43,11 +44,11 @@ public:
         auto *hl = new QVBoxLayout(heroPage);
         hl->addStretch(1);
 
-        auto *dropZone = new Velqi::Surface(Velqi::Surface::Low, 14, heroPage);
-        dropZone->setBordered(true);
-        dropZone->setFixedWidth(480);
+        auto *dropZone = new QWidget(heroPage);
+
+        dropZone->setMaximumWidth(440);
         auto *dl = new QVBoxLayout(dropZone);
-        dl->setContentsMargins(32, 32, 32, 32);
+        dl->setContentsMargins(6, 6, 6, 6);
         dl->setSpacing(10);
         dl->setAlignment(Qt::AlignCenter);
 
@@ -57,45 +58,26 @@ public:
 
         auto *ht = new QLabel(QStringLiteral("Inspect, extract, or create archives"), dropZone);
         ht->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::HeadlineMedium));
+        ht->setWordWrap(true);
         ht->setAlignment(Qt::AlignCenter);
 
         auto *hs = new QLabel(QStringLiteral("Supports .tar, .tar.xz, .tar.gz, .tar.bz2, .tar.zst, .zip, and .7z"), dropZone);
+        hs->setWordWrap(true);
         hs->setAlignment(Qt::AlignCenter);
         hs->setObjectName(QStringLiteral("archMuted"));
 
-        auto *fmtRow = new QHBoxLayout();
-        fmtRow->setSpacing(6);
-        fmtRow->addStretch(1);
-        for (const QString &ext : {QStringLiteral(".tar.xz"), QStringLiteral(".tar.gz"), QStringLiteral(".tar.zst"), QStringLiteral(".zip")}) {
-            auto *ch = new Velqi::Chip(ext, true, dropZone);
-            ch->setChecked(ext == m_defaultExt);
-            connect(ch, &QAbstractButton::clicked, this, [this, ext]() {
-                m_defaultExt = ext;
-                for (auto *o : m_fmtChips) o->setChecked(o->text() == ext);
-            });
-            m_fmtChips.append(ch);
-            fmtRow->addWidget(ch);
-        }
-        fmtRow->addStretch(1);
-
-        auto *ctaRow = new QHBoxLayout();
-        ctaRow->setSpacing(8);
-        ctaRow->addStretch(1);
-        auto *heroOpen = new Velqi::Button(QStringLiteral("Open archive"), Velqi::Button::Filled, dropZone);
-        heroOpen->setIconName(QStringLiteral("folder"), 15);
-        auto *heroNew = new Velqi::Button(QStringLiteral("Compress folder"), Velqi::Button::Tonal, dropZone);
-        heroNew->setIconName(QStringLiteral("plus"), 15);
-        ctaRow->addWidget(heroOpen);
-        ctaRow->addWidget(heroNew);
-        ctaRow->addStretch(1);
-
+        auto *format=new QComboBox(dropZone);
+        format->setAccessibleName("Compression format");
+        format->addItems({".tar.xz",".tar.gz",".tar.zst",".zip"});
+        format->setCurrentText(m_defaultExt);
+        connect(format,&QComboBox::currentTextChanged,this,[this](QString value){m_defaultExt=value;});
         dl->addWidget(ic);
         dl->addWidget(ht);
         dl->addWidget(hs);
         dl->addSpacing(4);
-        dl->addLayout(fmtRow);
+        dl->addWidget(new QLabel("Compression format",dropZone),0,Qt::AlignCenter);
         dl->addSpacing(8);
-        dl->addLayout(ctaRow);
+        dl->addWidget(format,0,Qt::AlignCenter);
 
         hl->addWidget(dropZone, 0, Qt::AlignCenter);
         hl->addStretch(1);
@@ -111,7 +93,9 @@ public:
         m_pathLbl = new QLabel(listPage);
         m_pathLbl->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::TitleMedium));
         m_filter = new Velqi::SearchBar(QStringLiteral("Filter contents..."), listPage);
-        m_filter->setFixedWidth(220);
+        m_filter->setMaximumWidth(220);
+        m_pathLbl->setWordWrap(true);
+        m_pathLbl->setMinimumWidth(0);
         m_filter->setFixedHeight(32);
         connect(m_filter, &Velqi::SearchBar::textChanged, this, &ArchiveWindow::renderEntries);
         topInfo->addWidget(m_pathLbl, 1);
@@ -139,9 +123,9 @@ public:
             if (!f.isEmpty()) openArchive(f);
         };
         connect(openBtn, &QAbstractButton::clicked, this, pickOpen);
-        connect(heroOpen, &QAbstractButton::clicked, this, pickOpen);
+
         connect(createBtn, &QAbstractButton::clicked, this, &ArchiveWindow::createArchive);
-        connect(heroNew, &QAbstractButton::clicked, this, &ArchiveWindow::createArchive);
+
         connect(m_extractBtn, &QAbstractButton::clicked, this, &ArchiveWindow::extractArchive);
 
         connect(&Velqi::Theme::instance(), &Velqi::Theme::changed, this, &ArchiveWindow::applyTheme);
@@ -240,7 +224,7 @@ private:
     QString m_current;
     QString m_defaultExt = QStringLiteral(".tar.xz");
     QStringList m_entries;
-    QList<Velqi::Chip *> m_fmtChips;
+
     Velqi::Button *m_extractBtn = nullptr;
     QStackedWidget *m_stack = nullptr;
     QLabel *m_pathLbl = nullptr;

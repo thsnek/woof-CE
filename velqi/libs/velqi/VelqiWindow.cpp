@@ -1,3 +1,4 @@
+#include "VelqiMotion.h"
 #include "VelqiWindow.h"
 #include "VelqiIcon.h"
 #include "VelqiPerformance.h"
@@ -106,7 +107,7 @@ Window::Window(const QString &title, const QString &appIconKey,
     hlay->setSpacing(8);
 
     m_iconLabel = new QLabel(m_header);
-    m_iconLabel->setFixedSize(20, 20);
+    m_iconLabel->setFixedSize(24, 24);
     m_titleLabel = new QLabel(title, m_header);
     m_titleLabel->setFont(Theme::instance().font(TypeRole::TitleMedium));
 
@@ -230,10 +231,10 @@ void Window::setHeaderDivider(bool show) { m_showDivider = show; m_divider->setV
 
 void Window::applyTheme() {
     const auto &p = Theme::instance().palette();
-    m_iconLabel->setPixmap(Icon::appPixmap(m_appIconKey, 20));
+    m_iconLabel->setPixmap(Icon::appPixmap(m_appIconKey, 24));
     m_titleLabel->setFont(Theme::instance().font(TypeRole::TitleMedium));
     m_titleLabel->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(p.onSurface.name()));
-    const QColor hdrBg = m_lowHeader ? p.surfaceContainerLow : p.surface;
+    const QColor hdrBg = m_lowHeader ? p.surfaceContainer : p.surfaceContainerLow;
     m_header->setStyleSheet(QStringLiteral("QWidget#velqiHeader { background: %1; }").arg(hdrBg.name()));
     m_divider->setVisible(m_showDivider);
     m_divider->setStyleSheet(QStringLiteral("background: %1;").arg(p.outlineVariant.name()));
@@ -320,6 +321,7 @@ void Window::changeEvent(QEvent *event) {
 
 void Window::showEvent(QShowEvent *event) {
     QWidget::showEvent(event);
+    Motion::enter(m_iconLabel,QPoint(0,5));
     m_lastCompact = isCompactLayout();
     onResponsiveChanged(m_lastCompact);
     onVisibilityChanged(!isMinimized());

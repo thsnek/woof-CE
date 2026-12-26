@@ -1,3 +1,4 @@
+#include <QMenu>
 #include "VelqiIcon.h"
 #include "VelqiPlatform.h"
 #include "VelqiTheme.h"
@@ -88,9 +89,9 @@ public:
         m_viewSeg->setFixedSize(112, 30);
         connect(m_viewSeg, &Velqi::SegmentedControl::currentChanged, this, &FilesWindow::setViewMode);
 
-        auto *newDirBtn = new Velqi::Button(QStringLiteral("New folder"), Velqi::Button::Tonal, this);
-        newDirBtn->setIconName(QStringLiteral("plus"), 14);
-        newDirBtn->setMinimumHeight(30);
+        auto *newDirBtn=new Velqi::IconButton("folder-add",38,20,Velqi::IconButton::Standard,this);
+        newDirBtn->setToolTip("New folder");
+        newDirBtn->setAccessibleName("New folder");
         connect(newDirBtn, &QAbstractButton::clicked, this, &FilesWindow::createFolder);
 
         headerExtraLayout()->addWidget(m_sidebarBtn);
@@ -188,9 +189,9 @@ public:
         m_crumbLay = new QHBoxLayout(m_crumbHost);
         m_crumbLay->setContentsMargins(0, 0, 0, 0);
         m_crumbLay->setSpacing(2);
-        auto *termBtn = new Velqi::Button(QStringLiteral("Open in Terminal"), Velqi::Button::Text, rightWrap);
-        termBtn->setIconName(QStringLiteral("terminal"), 15);
-        termBtn->setMinimumHeight(30);
+        auto *termBtn=new Velqi::IconButton("terminal",38,18,Velqi::IconButton::Standard,rightWrap);
+        termBtn->setToolTip("Open in Terminal");
+        termBtn->setAccessibleName("Open in Terminal");
         connect(termBtn, &QAbstractButton::clicked, this, [this]() {
             QProcess::startDetached(QStringLiteral("velqi-terminal"), {m_currentDir});
         });
@@ -278,7 +279,8 @@ private:
             m_crumbLay->addWidget(b);
         };
         auto addSep = [&]() {
-            auto *sep = new QLabel(QStringLiteral("›"), m_crumbHost);
+            auto *sep = new QLabel(m_crumbHost);
+            sep->setPixmap(Velqi::Icon::pixmap("chevron-right",14,Velqi::Theme::instance().palette().onSurfaceVariant));
             sep->setStyleSheet(QStringLiteral("color: %1; padding: 0 3px; background: transparent;")
                                    .arg(Velqi::Theme::instance().palette().onSurfaceVariant.name()));
             m_crumbLay->addWidget(sep);
@@ -295,6 +297,27 @@ private:
         }
 
         const QStringList parts = rel.split('/', Qt::SkipEmptyParts);
+        int needed=160;
+        for(const auto &part:parts) needed+=fontMetrics().horizontalAdvance(part)+60;
+        if(!parts.isEmpty() && needed>width()-285){
+            auto *ancestors=new Velqi::IconButton("up",36,18,Velqi::IconButton::Standard,m_crumbHost);
+            ancestors->setToolTip("Parent folders");
+            auto *menu=new QMenu(ancestors);
+            QString path=base;
+            for(int i=0;i<parts.size();++i){
+                menu->addAction(i?parts[i-1]:rootLabel,this,[this,path]{navigate(path,true);});
+                path=QDir(path).filePath(parts[i]);
+            }
+            connect(ancestors,&QAbstractButton::clicked,this,[ancestors,menu]{menu->popup(ancestors->mapToGlobal(QPoint(0,36)));});
+            m_crumbLay->addWidget(ancestors);
+            auto *leaf=new QLabel(parts.last(),m_crumbHost);
+            leaf->setTextFormat(Qt::PlainText);
+            leaf->setToolTip(m_currentDir);
+            leaf->setWordWrap(true);
+            leaf->setMinimumWidth(0);
+            m_crumbLay->addWidget(leaf,1);
+            return;
+        }
         addCrumb(rootLabel, base, parts.isEmpty());
 
         int startIdx = 0;
@@ -468,7 +491,8 @@ private:
 protected:
     void onResponsiveChanged(bool compact) override {
         m_sidebarBtn->setVisible(compact);
-        m_search->setFixedWidth(compact ? 110 : 180);
+        m_search->setFixedWidth(compact ? 148 : 180);
+        if(!m_currentDir.isEmpty()) rebuildBreadcrumbs();
         m_navHost->setVisible(!compact);
         m_navDiv->setVisible(!compact);
         if (m_list) Velqi::Platform::installTouchScroll(m_list);

@@ -1,3 +1,4 @@
+#include "VelqiMotion.h"
 #include <QToolButton>
 #include "ShellWidgets.h"
 #include "VelqiIcon.h"
@@ -196,7 +197,7 @@ QuickFeatureTile::QuickFeatureTile(const QString &iconName, const QString &title
                                    const QString &subtitle, QWidget *parent)
     : QAbstractButton(parent), m_icon(iconName), m_title(title), m_subtitle(subtitle) {
     setFixedHeight(58);
-    setMinimumWidth(148);
+    setMinimumWidth(112);
     setCursor(Qt::PointingHandCursor);
     connect(&Theme::instance(), &Theme::changed, this, QOverload<>::of(&QWidget::update));
 }
@@ -217,11 +218,13 @@ void QuickFeatureTile::paintEvent(QPaintEvent *) {
     QColor subFg = m_active ? Theme::blend(p.onPrimaryContainer, p.primaryContainer, 0.28) : p.onSurfaceVariant;
     if (m_hovered) bg = Theme::blend(bg, fg, 0.06);
 
-    pt.setPen(m_active ? Qt::NoPen : QPen(p.outlineVariant, 0.8));
+    pt.setPen(Qt::NoPen);
     pt.setBrush(bg);
     pt.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 11, 11);
 
-    pt.drawPixmap(13, (height() - 19) / 2, Icon::pixmap(m_icon, 19, fg));
+    pt.setBrush(m_active?p.primary:p.surfaceContainerLowest);
+    pt.drawEllipse(QRectF(6,(height()-30)/2,30,30));
+    pt.drawPixmap(12, (height()-18)/2,Icon::pixmap(m_icon,18,m_active?p.onPrimary:fg));
 
     QFont tf = Theme::instance().font(TypeRole::LabelLarge);
     pt.setFont(tf);
@@ -497,7 +500,7 @@ AppLauncher::AppLauncher(QWidget *parent)
     root->setContentsMargins(20, 16, 20, 14);
     root->setSpacing(12);
 
-    m_search = new SearchBar(QStringLiteral("Search applications..."), this);
+    m_search = new SearchBar(QStringLiteral("Search apps"), this);
     m_search->setFixedHeight(Platform::instance().isTouchMode() ? 44 : 38);
     connect(m_search, &SearchBar::textChanged, this, &AppLauncher::rebuildGrid);
     connect(m_search, &SearchBar::returnPressed, this, [this]() {
@@ -529,7 +532,7 @@ AppLauncher::AppLauncher(QWidget *parent)
     m_grid->setContentsMargins(0, 4, 0, 0);
     m_grid->setHorizontalSpacing(4);
     m_grid->setVerticalSpacing(8);
-    m_grid->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    m_grid->setAlignment(Qt::AlignTop | Qt::AlignHCenter);
     scroll->setWidget(m_gridContainer);
     root->addWidget(scroll, 1);
 
@@ -706,7 +709,7 @@ void AppLauncher::applyTheme() {
 
 void AppLauncher::popupAt(const QRect &screenGeom) {
     const int shelfH = Platform::instance().shelfHeight();
-    const int w = qMin(640, qMax(316, screenGeom.width() - 24));
+    const int w = qMin(640, qMax(260, screenGeom.width() - 24));
     const int h = qMin(Platform::isPortraitScreen() ? 520 : 420, qMax(280, screenGeom.height() - shelfH - 28));
     setFixedSize(w, h);
     const int nextCols = qBound(2, (w - 54) / 100, 6);
@@ -721,6 +724,7 @@ void AppLauncher::popupAt(const QRect &screenGeom) {
     move(px, py);
     m_search->clear();
     show();
+    Motion::enter(this,QPoint(0,topShelf?-8:8));
     raise();
     activateWindow();
     if (!Platform::instance().isTouchMode())
@@ -778,9 +782,9 @@ QuickSettingsPanel::QuickSettingsPanel(QWidget *parent)
     // Feature Tile Grid — Live Touch/Mouse switcher on Android (zero fake hardware toggles!)
     auto *grid = new QGridLayout();
     grid->setSpacing(8);
-    m_inputTile = new QuickFeatureTile(QStringLiteral("accessibility"), QStringLiteral("Input Mode"), QStringLiteral("Mouse"), this);
-    m_darkTile  = new QuickFeatureTile(QStringLiteral("moon"), QStringLiteral("Appearance"), QStringLiteral("Dark"), this);
-    m_dndTile   = new QuickFeatureTile(QStringLiteral("dnd"), QStringLiteral("Do Not Disturb"), QStringLiteral("Off"), this);
+    m_inputTile = new QuickFeatureTile(QStringLiteral("accessibility"), QStringLiteral("Input"), QStringLiteral("Mouse"), this);
+    m_darkTile  = new QuickFeatureTile(QStringLiteral("moon"), QStringLiteral("Theme"), QStringLiteral("Dark"), this);
+    m_dndTile   = new QuickFeatureTile(QStringLiteral("dnd"), QStringLiteral("Quiet"), QStringLiteral("Off"), this);
     if (android) {
         m_dispTile = new QuickFeatureTile(QStringLiteral("display"), QStringLiteral("Scale"), QStringLiteral("100%"), this);
         grid->addWidget(m_inputTile, 0, 0);
@@ -926,7 +930,7 @@ void QuickSettingsPanel::refreshInputModeTile() {
     if (!m_inputTile) return;
     const bool touch = Platform::instance().isTouchMode();
     m_inputTile->setActive(touch);
-    m_inputTile->setSubtitle(touch ? QStringLiteral("Touch Mode") : QStringLiteral("Mouse Mode"));
+    m_inputTile->setSubtitle(touch ? QStringLiteral("Touch") : QStringLiteral("Mouse"));
 }
 
 void QuickSettingsPanel::refreshResolutions() {
@@ -1071,6 +1075,7 @@ void QuickSettingsPanel::popupAt(const QRect &screenGeom) {
     move(px, py);
     applyRoundedMask(this, 14);
     show();
+    Motion::enter(this,QPoint(0,topShelf?-8:8));
     raise();
     activateWindow();
 }
@@ -1210,6 +1215,7 @@ void NotificationCenter::popupAt(const QRect &screenGeom) {
     move(px, py);
     applyRoundedMask(this, 14);
     show();
+    Motion::enter(this,QPoint(0,topShelf?-8:8));
     raise();
     activateWindow();
 }
@@ -1233,7 +1239,7 @@ void NotificationCenter::paintEvent(QPaintEvent *) {
 ToastPopup::ToastPopup(const NotificationItem &item, const QRect &screenGeom, QWidget *parent)
     : QWidget(parent, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus) {
     setAttribute(Qt::WA_DeleteOnClose);
-    setFixedWidth(332);
+    setFixedWidth(qMin(332,QApplication::primaryScreen()->availableGeometry().width()-16));
     setCursor(Qt::PointingHandCursor);
 
     const auto &p = Theme::instance().palette();
@@ -1315,7 +1321,7 @@ VelqiShelf::VelqiShelf(QWidget *parent)
     m_rootLayout->setSpacing(6);
 
     // Left: Minimalist Velqi V-mark launcher button + optional Workspace pills
-    m_launcherBtn = new IconButton(QStringLiteral("apps"), Platform::instance().isTouchMode() ? 44 : 38, 23, IconButton::Standard, this);
+    m_launcherBtn = new IconButton(QStringLiteral("velqi-logo"), Platform::instance().isTouchMode() ? 44 : 38, 25, IconButton::Tonal, this);
     m_launcherBtn->setAccessibleName("Applications");
     m_launcherBtn->setToolTip(QStringLiteral("Applications (Super)"));
     connect(m_launcherBtn, &QAbstractButton::clicked, this, &VelqiShelf::toggleLauncher);
@@ -1421,7 +1427,7 @@ void VelqiShelf::applyInputMode() {
     const auto &plat = Platform::instance();
     const bool touch = plat.isTouchMode();
     setFixedHeight(plat.shelfHeight());
-    m_launcherBtn->setButtonSize(touch ? 44 : 38, touch ? 22 : 20);
+    m_launcherBtn->setButtonSize(touch ? 44 : 38, touch ? 26 : 24);
     const int ctlH = touch ? 42 : 34;
     m_dateBtn->setFixedHeight(ctlH);
     m_statusBtn->setFixedHeight(ctlH);
@@ -1695,7 +1701,7 @@ void VelqiShelf::applyShelfStyle() {
     const QColor stBg = m_quickOpen ? p.primaryContainer : p.surfaceContainerHigh;
     const QColor stFg = m_quickOpen ? p.onPrimaryContainer : p.onSurface;
     m_statusBtn->setStyleSheet(QStringLiteral(
-        "QPushButton { background: %1; border: none; border-radius: 8px; }"
+        "QPushButton { background: %1; border: none; border-radius: 16px; padding: 0px; }"
         "QPushButton:hover { background: %2; }"
     ).arg(stBg.name(), Theme::blend(stBg, stFg, 0.08).name()));
     m_netIcon->setPixmap(Icon::pixmap(QStringLiteral("network"), 15, stFg));
@@ -1740,7 +1746,12 @@ void VelqiShelf::updateClockText() {
 void VelqiShelf::paintEvent(QPaintEvent *) {
     QPainter pt(this);
     const auto &p = Theme::instance().palette();
-    pt.fillRect(rect(), p.surfaceContainerLow);
+    pt.fillRect(rect(),p.surfaceContainerLowest);
+    pt.setRenderHint(QPainter::Antialiasing);
+    pt.setPen(Qt::NoPen);
+    pt.setBrush(p.surfaceContainer);
+    if(m_appsHost->width()>0)
+        pt.drawRoundedRect(m_appsHost->geometry().adjusted(-3,0,3,0),18,18);
     pt.fillRect(0, m_topEdge ? (height() - 1) : 0, width(), 1, p.outlineVariant);
 }
 

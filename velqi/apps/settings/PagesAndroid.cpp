@@ -1,3 +1,6 @@
+#include <QRegularExpression>
+#include <QDateTime>
+#include "VelqiIcon.h"
 #include <QFontDatabase>
 #include <QPlainTextEdit>
 #include <QMessageBox>
@@ -422,112 +425,207 @@ QWidget *SettingsWindow::buildAndroidSessionPage() {
 }
 
 QWidget *SettingsWindow::buildAndroidUpdatesPage() {
-    QVBoxLayout *l=nullptr;
-    auto *page=makeScrollPage(m_stack,&l);
-    const bool apk=Velqi::Platform::instance().isStandaloneApk();
-    l->addWidget(makePageTitle("Updates & Maintenance","VelqiOS Desktop",page));
+    using namespace Velqi;
+    QVBoxLayout *layout=nullptr;
+    auto *page=makeScrollPage(m_stack,&layout);
+    const bool apk=Platform::instance().isStandaloneApk();
+    const bool bridge=!apk || qEnvironmentVariableIntValue("VELQI_APK_CODE")>=205;
+    const auto state=qEnvironmentVariable("VELQI_STATE_DIR",QDir::homePath()+"/.local/share/velqi");
+    const auto prefix=qEnvironmentVariable("VELQI_PREFIX","/usr");
+    auto label=[=](QString text,TypeRole role) {
+        auto *l=new QLabel(text,page);
+        l->setWordWrap(true);
+        l->setTextFormat(Qt::PlainText);
+        l->setFont(Theme::instance().font(role));
+        l->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        l->setMinimumWidth(0);
+        return l;
+    };
+    auto *hero=new QHBoxLayout;
+    hero->setSpacing(14);
+    auto *icon=new QLabel(page);
+    icon->setFixedSize(44,44);
+    auto *titles=new QVBoxLayout;
+    titles->setSpacing(4);
+    auto *title=label("Software updates",TypeRole::HeadlineMedium);
+    auto *version=label("",TypeRole::BodyMedium);
+    titles->addWidget(title);
+    titles->addWidget(version);
+    hero->addWidget(icon);
+    hero->addLayout(titles,1);
+    layout->addLayout(hero);
+    auto status=[=](QString glyph,QString heading){
+        const auto &p=Theme::instance().palette();
+        icon->setPixmap(Icon::pixmap(glyph,40,glyph=="warning"?p.error:p.primary));
+        title->setText(heading);
+        QFile f(prefix+"/share/velqi/version");
+        version->setText("Velqi Desktop  "+(f.open(QIODevice::ReadOnly)?QString::fromUtf8(f.readLine()).trimmed():"Unavailable"));
+    };
+    auto *summary=label("",TypeRole::BodyLarge);
+    layout->addWidget(summary);
+    auto *bar=new QProgressBar(page);
+    bar->setTextVisible(false);
+    bar->setFixedHeight(5);
+    layout->addWidget(bar);
+    auto *primary=new Button("Check for updates",Button::Filled,page);
+    auto *cancel=new Button("Cancel",Button::Text,page);
+    auto *app=new Button("Update Android app",Button::Tonal,page);
+    app->setIconName("download");
+    for(auto *b:{primary,cancel,app}) layout->addWidget(b,0,Qt::AlignLeft);
+    auto *notesTitle=label("What’s new",TypeRole::TitleLarge);
+    auto *notes=label("",TypeRole::BodyMedium);
+    layout->addSpacing(6);
+    layout->addWidget(notesTitle);
+    layout->addWidget(notes);
+    layout->addSpacing(8);
+    auto *tools=new QHBoxLayout;
+    tools->setSpacing(2);
+    auto *recovery=new Button("Recovery",Button::Text,page);
+    auto *details=new Button("Diagnostics",Button::Text,page);
+    recovery->setIconName("wrench",16);
+    details->setIconName("terminal",16);
+    tools->addWidget(recovery);
+    tools->addWidget(details);
+    tools->addStretch();
+    layout->addLayout(tools);
+    auto *hint=label("",TypeRole::BodyMedium);
+    layout->addWidget(hint);
+    auto *options=new QHBoxLayout;
+    auto *repair=new Button("Repair",Button::Tonal,page);
+    auto *restore=new Button("Roll back",Button::Tonal,page);
+    options->addWidget(repair);
+    options->addWidget(restore);
+    options->addStretch();
+    layout->addLayout(options);
     auto *log=new QPlainTextEdit(page);
     log->setReadOnly(true);
-    log->setMinimumHeight(155);
-    log->setMaximumBlockCount(100);
-    Velqi::Platform::installTouchScroll(log);
     log->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    auto *status=new QLabel(page);
-    status->setTextFormat(Qt::PlainText);
-    status->setWordWrap(true);
-    l->addWidget(status);
-    auto *check=new Velqi::Button("Check updates",Velqi::Button::Filled,page);
-    auto *install=new Velqi::Button("Update desktop",Velqi::Button::Tonal,page);
-    auto *app=new Velqi::Button("Update Android app",Velqi::Button::Tonal,page);
-    auto *repair=new Velqi::Button("Verify and repair desktop files",Velqi::Button::Outlined,page);
-    auto *restore=new Velqi::Button("Restore previous desktop",Velqi::Button::Outlined,page);
-    auto *cancel=new Velqi::Button("Cancel download",Velqi::Button::Outlined,page);
-    for(auto *button:{check,install,app,cancel}) l->addWidget(button,0,Qt::AlignLeft);
-    install->hide();
-    app->hide();
-    auto *maintenance=new Velqi::Button("Recovery",Velqi::Button::Text,page);
-    l->addWidget(maintenance,0,Qt::AlignLeft);
-    for(auto *button:{repair,restore}) {
-        l->addWidget(button,0,Qt::AlignLeft);
-        button->hide();
-    }
-    auto *hint=new QLabel(page);
-    hint->setWordWrap(true);
-    l->addWidget(hint);
-    auto *details=new Velqi::Button("Diagnostics",Velqi::Button::Outlined,page);
-    l->addWidget(details,0,Qt::AlignLeft);
-    l->addWidget(log);
+    log->setMinimumHeight(174);
+    log->setMaximumBlockCount(400);
+    log->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+    layout->addWidget(log);
     log->hide();
-    connect(details,&QAbstractButton::clicked,page,[=]{log->setVisible(log->isHidden());});
     hint->hide();
-    connect(maintenance,&QAbstractButton::clicked,page,[=] {
-        const bool open=hint->isHidden();
-        for(auto *button:{repair,restore}) button->setVisible(open);
-        hint->setVisible(open);
-    });
-    app->setEnabled(false);
-    install->setEnabled(false);
-    cancel->hide();
-    const bool bridge=!apk || qEnvironmentVariableIntValue("VELQI_APK_CODE")>=205;
-    auto refresh=[=]() {
-        const bool snapshot=apk ? qEnvironmentVariable("VELQI_SNAPSHOT")=="1" :
-            !QDir(QDir::homePath()+"/.local/share/velqi/backups").entryList({"velqi-snapshot-*.tar.gz"},QDir::Files).isEmpty();
-        restore->setEnabled(snapshot && bridge);
-        repair->setEnabled(bridge);
-        hint->setText(!bridge ? "Install the latest Android app to enable maintenance." :
-            snapshot ? "Restore returns desktop files to the previous snapshot. Save your work first." :
-            "Restore is unavailable until a snapshot has been created.");
+    repair->hide();
+    restore->hide();
+    auto refresh=[=] {
+        bool snapshot=apk?qEnvironmentVariable("VELQI_SNAPSHOT")=="1":
+            !QDir(state+"/backups").entryList({"velqi-snapshot-*.tar.gz"},QDir::Files).isEmpty();
+        hint->setText(!bridge?"Install the latest Android app to use recovery.":
+          snapshot?"Repair desktop files or restore your previous version. Save open work first.":
+                   "Repair checks desktop files against the signed release. No previous snapshot is available.");
+        repair->setVisible(!hint->isHidden() && bridge);
+        restore->setVisible(!hint->isHidden() && bridge && snapshot);
     };
-    refresh();
-    const auto run=[=](const QString &action) {
-        if(apk && action!="check") {
-            if(!Velqi::Platform::instance().sendHostCommand("maintenance",action))
-                log->setPlainText("Android could not receive the maintenance request.");
+    connect(recovery,&QAbstractButton::clicked,page,[=]{hint->setVisible(hint->isHidden());refresh();});
+    connect(details,&QAbstractButton::clicked,page,[=]{log->setVisible(log->isHidden());});
+    auto choose=[=](QString action,QString caption,QString glyph){
+        primary->setProperty("action",action);
+        primary->setText(caption);
+        primary->setIconName(glyph,16);
+        primary->show();
+    };
+    auto run=[=](QString action) {
+        if(apk && action!="check"){
+            if(!Platform::instance().sendHostCommand("maintenance",action))
+                summary->setText("Android could not receive the request. Restart the session and retry.");
             return;
         }
         if(action!="check" && QMessageBox::question(page,"Desktop maintenance",
-           action=="rollback"?"Restore the previous desktop snapshot?":"Save open files before maintenance. Continue?")!=QMessageBox::Yes) return;
+            action=="rollback"?"Restore the previous desktop?":"Save your open work before continuing.")!=QMessageBox::Yes) return;
+        for(auto *b:{primary,app,repair,restore}) b->hide();
+        recovery->setEnabled(false);
+        hint->hide();
+        notes->hide();
+        notesTitle->hide();
+        summary->hide();
+        status("refresh",action=="check"?"Checking for updates…":action=="rollback"?"Restoring desktop…":"Checking desktop files…");
+        bar->setRange(0,0);
+        bar->show();
+        cancel->setVisible(action=="apply" || action=="repair");
         auto *proc=new QProcess(page);
         proc->setProcessChannelMode(QProcess::MergedChannels);
-        for(auto *button:{check,install,app,repair,restore}) button->setEnabled(false);
-        status->setText(action=="check"?"Checking for updates…":"Working…");
-        log->setVisible(action!="check");
-        log->setPlainText(action=="check"?"Checking signed releases…":"Preparing maintenance…");
+        log->setPlainText("Velqi Desktop · "+action);
         auto finish=[=](bool ok) {
-            check->setEnabled(true);
-            cancel->hide();
-            refresh();
-            const auto text=log->toPlainText();
-            status->setText(ok ? text.section("UPDATE_AVAILABLE=",0,0).section("APK_AVAILABLE=",0,0).section("…",-1).trimmed() : "Could not complete the operation. See diagnostics.");
-            if(!ok) log->show();
-            install->setEnabled(ok && bridge && action=="check" && text.contains("UPDATE_AVAILABLE="));
-            app->setEnabled(ok && bridge && text.contains("APK_AVAILABLE="));
-            install->setVisible(install->isEnabled());
-            app->setVisible(apk && app->isEnabled());
-            if(!ok) log->appendPlainText("Operation stopped or failed. Check the details and retry.");
             proc->deleteLater();
+            bar->hide();
+            cancel->hide();
+            recovery->setEnabled(true);
+            choose("check","Check for updates","refresh");
+            summary->show();
+            if(!ok){
+                status("warning","Couldn’t complete "+action);
+                summary->setText(proc->property("cancelled").toBool()?"Download cancelled. Retry to resume.":
+                  action=="check"?"Could not verify the release. Check your connection and retry.":"Check diagnostics before retrying.");
+                return;
+            }
+            if(action!="check"){
+                status("check",action=="rollback"?"Snapshot restored":"Desktop verified");
+                summary->setText("Restart to load the restored or updated files.");
+                choose("restart","Restart desktop","reboot");
+                return;
+            }
+            QFile f(state+"/channel.json");
+            if(f.open(QIODevice::ReadOnly)){
+                auto data=QJsonDocument::fromJson(f.readAll()).object();
+                const auto pkg=apk?data["patch"].toObject():data["artifacts"].toObject()["overlay"].toObject();
+                auto size=[](QJsonObject asset) {
+                    return QString::number(asset["size_bytes"].toDouble()/1000000.0,'f',1)+" MB";
+                };
+                if(!pkg.isEmpty()){
+                    const bool newer=log->toPlainText().contains("UPDATE_AVAILABLE=");
+                    const bool apkNew=apk && log->toPlainText().contains("APK_AVAILABLE=");
+                    status(newer?"download":"check",newer?"Update available":"Desktop is up to date");
+                    summary->setText(newer?"Version "+data["version"].toString()+"   ·   "+size(pkg):
+                        "Checked "+QLocale().toString(QDateTime::currentDateTime(),QLocale::ShortFormat));
+                    if(newer && bridge) choose("apply","Download and install","download");
+                    if(!bridge) summary->setText(summary->text()+"\nUpdate the Android app first to enable installation.");
+                    if(apkNew && bridge){
+                        app->setText("Android app · "+size(data["apk"].toObject()));
+                        app->show();
+                    }
+                    notes->setText(data["release_notes"].toString().trimmed());
+                    notesTitle->setVisible((newer || apkNew) && !notes->text().isEmpty());
+                    notes->setVisible(!notesTitle->isHidden());
+                    return;
+                }
+            }
+            status("warning","Incomplete release information");
+            summary->setText("Check again to retrieve the release details.");
         };
-        connect(proc,&QProcess::readyReadStandardOutput,page,[=]() {
-            auto msg=QString::fromUtf8(proc->readAllStandardOutput()).replace('\r','\n');
-            if(msg.contains("Installing verified")) cancel->hide();
-            log->appendPlainText(msg.trimmed());
+        connect(proc,&QProcess::readyReadStandardOutput,page,[=]{
+            QString text=QString::fromUtf8(proc->readAllStandardOutput());
+            log->appendPlainText(text.replace('\r','\n').trimmed());
+            auto m=QRegularExpression("([0-9]+[.][0-9]+)%").match(text);
+            if(m.hasMatch()){
+                title->setText("Downloading update");
+                bar->setRange(0,100);
+                bar->setValue(int(m.captured(1).toDouble()));
+            }
+            if(text.contains("Installing") || text.contains("snapshot:")){
+                title->setText("Applying desktop files…");
+                cancel->hide();
+                bar->setRange(0,0);
+            }
         });
-        connect(proc,&QProcess::errorOccurred,page,[=](QProcess::ProcessError e) {
-            if(e==QProcess::FailedToStart) { log->appendPlainText(proc->errorString()); finish(false); }
+        connect(proc,&QProcess::errorOccurred,page,[=](QProcess::ProcessError e){
+            if(e==QProcess::FailedToStart){log->appendPlainText(proc->errorString());finish(false);}
         });
-        connect(proc,QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished),page,
-            [=](int code,QProcess::ExitStatus status){ finish(code==0 && status==QProcess::NormalExit); });
-        cancel->setVisible(action!="rollback");
-        connect(cancel,&QAbstractButton::clicked,proc,[=]() { proc->terminate(); });
+        connect(proc,QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished),page,[=](int code,QProcess::ExitStatus s){finish(!code && s==QProcess::NormalExit);});
+        connect(cancel,&QAbstractButton::clicked,proc,[=]{proc->setProperty("cancelled",true);proc->terminate();});
         proc->start("velqi-android-update",{action});
     };
-    connect(check,&QAbstractButton::clicked,page,[=]() {run("check");});
-    connect(install,&QAbstractButton::clicked,page,[=]() {run("apply");});
-    connect(app,&QAbstractButton::clicked,page,[=]() {run("apk");});
-    connect(repair,&QAbstractButton::clicked,page,[=]() {run("repair");});
-    connect(restore,&QAbstractButton::clicked,page,[=]() {run("rollback");});
+    connect(primary,&QAbstractButton::clicked,page,[=]{
+        auto action=primary->property("action").toString();
+        if(action=="restart"){
+            if(QProcess::startDetached("velqi-android-ctl",{"restart-desktop"})) choose("check","Check for updates","refresh");
+            else summary->setText("Unable to restart. Close and reopen the desktop session.");
+        } else run(action);
+    });
+    connect(repair,&QAbstractButton::clicked,page,[=]{run("repair");});
+    connect(restore,&QAbstractButton::clicked,page,[=]{run("rollback");});
+    connect(app,&QAbstractButton::clicked,page,[=]{run("apk");});
     run("check");
     return page;
 }
-
 } // namespace VelqiSettings
