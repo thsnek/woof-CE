@@ -181,12 +181,19 @@ mkdir -p "$HOME/.local/share/velqi"
 date +%s > "$HOME/.local/share/velqi/session-start-ts"
 export MOZ_GTK_TITLEBAR_DECORATION=system
 export GTK_THEME=Velqi
+if grep -qx 'dark=false' "$HOME/.config/velqi/theme.conf" 2>/dev/null; then
+    export GTK_THEME=VelqiLight
+fi
 export FONTCONFIG_FILE=/etc/fonts/fonts.conf
 if [ -f "$HOME/.config/velqi/input.conf" ]; then
     layout="$(sed -n 's/^keyboard_layout=//p' "$HOME/.config/velqi/input.conf" | head -1)"
     [ -z "$layout" ] || setxkbmap "$layout" || true
 fi
 OB_RC="/usr/share/velqi/openbox/rc.xml"
+if [ "$GTK_THEME" = VelqiLight ] && [ -f "$OB_RC" ]; then
+    sed 's@<name>Velqi</name>@<name>VelqiLight</name>@' "$OB_RC" > "$XDG_RUNTIME_DIR/velqi-light.xml"
+    OB_RC="$XDG_RUNTIME_DIR/velqi-light.xml"
+fi
 if [ -f "$OB_RC" ]; then
     openbox --config-file "$OB_RC" >/run/velqi/openbox.log 2>&1 &
 else

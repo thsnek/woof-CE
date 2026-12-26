@@ -45,7 +45,7 @@ create_snapshot() {
     ts="$(date -u +%Y%m%d-%H%M%S)"
     snap="${BACKUP_DIR}/velqi-snapshot-${CURRENT_VER}-${ts}.tar.gz"
     echo "[velqi-android-update] Creating pre-update userspace snapshot: $(basename "$snap")..."
-    (cd "$PREFIX_DIR"; shopt -s nullglob; files=(bin/velqi-* lib/libvelqi.so* lib/aarch64-linux-gnu/libvelqi.so* share/velqi share/applications/velqi*.desktop); if [ -d share/themes/Velqi ]; then files+=(share/themes/Velqi); fi; tar -czf "$snap.part" "${files[@]}")
+    (cd "$PREFIX_DIR"; shopt -s nullglob; files=(bin/velqi-* lib/libvelqi.so* lib/aarch64-linux-gnu/libvelqi.so* share/velqi share/applications/velqi*.desktop); files+=(share/themes/Velqi*); tar -czf "$snap.part" "${files[@]}")
     mv "$snap.part" "$snap"
     # Keep last 3 snapshots to conserve Android storage
     ls -1t "${BACKUP_DIR}"/velqi-snapshot-*.tar.gz 2>/dev/null | tail -n +4 | xargs -r rm -f
@@ -61,7 +61,7 @@ cmd_apply() {
     tar -tzf "$file" >/dev/null
     create_snapshot
     echo in_progress > "$STATE_DIR/update.state"
-    tar --unlink-first -xzvf "$file" -C "$PREFIX_DIR" --strip-components=1
+    tar --no-overwrite-dir -xzvf "$file" -C "$PREFIX_DIR" --strip-components=1 || { cmd_rollback; return 1; }
     echo "$(date -u +%FT%TZ) installed $next" >> "$STATE_DIR/history"
     rm -f "$file"
     command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "${PREFIX_DIR}/share/applications" 2>/dev/null || true
@@ -78,7 +78,7 @@ cmd_rollback() {
         return 1
     fi
     echo "[velqi-android-update] Restoring userspace snapshot: $(basename "$latest")..."
-    tar --unlink-first -xzf "$latest" -C "$PREFIX_DIR"
+    tar --no-overwrite-dir -xzf "$latest" -C "$PREFIX_DIR" || return 1
     rm -f "${STATE_DIR}/update.state"
     echo "$(date -u +%FT%TZ) rollback $latest" >> "$STATE_DIR/history"
     echo "[velqi-android-update] Rollback complete. Restart Velqi Desktop to activate."

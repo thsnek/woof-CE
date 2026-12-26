@@ -133,6 +133,9 @@ mkdir -p "$HOME/.local/share/velqi"
 date +%s > "$HOME/.local/share/velqi/session-start-ts"
 export MOZ_GTK_TITLEBAR_DECORATION=system
 export GTK_THEME=Velqi
+if grep -qx 'dark=false' "$HOME/.config/velqi/theme.conf" 2>/dev/null; then
+    export GTK_THEME=VelqiLight
+fi
 if [ "${GALLIUM_DRIVER:-}" = virpipe ] && ! timeout 3 glxinfo -B >/dev/null 2>&1; then
     unset GALLIUM_DRIVER MESA_GL_VERSION_OVERRIDE
     export LIBGL_ALWAYS_SOFTWARE=1
@@ -140,6 +143,10 @@ fi
 # Start Openbox EWMH WM
 OB_CFG="${VELQI_PREFIX:-${PREFIX:-/usr}}/share/velqi/openbox/rc.xml"
 [ -f "$OB_CFG" ] || OB_CFG="/usr/share/velqi/openbox/rc.xml"
+if [ "$GTK_THEME" = VelqiLight ] && [ -f "$OB_CFG" ]; then
+    sed 's@<name>Velqi</name>@<name>VelqiLight</name>@' "$OB_CFG" > "$XDG_RUNTIME_DIR/velqi-light.xml"
+    OB_CFG="$XDG_RUNTIME_DIR/velqi-light.xml"
+fi
 if command -v openbox >/dev/null 2>&1; then
     openbox --config-file "$OB_CFG" >/dev/null 2>&1 &
     WM_PID=$!
