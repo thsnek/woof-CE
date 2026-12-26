@@ -29,9 +29,11 @@ public:
     void snapRight();
     void restoreNormal();
     bool isContentActive() const { return isVisible() && !isMinimized(); }
+    bool isCompactLayout() const { return width() < 740; }
 
 protected:
     virtual void onVisibilityChanged(bool active) { Q_UNUSED(active); }
+    virtual void onResponsiveChanged(bool compact) { Q_UNUSED(compact); }
     void paintEvent(QPaintEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     void changeEvent(QEvent *event) override;
@@ -51,6 +53,10 @@ private:
     void applySnap(SnapState state);
     void updateRoundedMask();
     void applyTheme();
+    void applyInputMode();
+    void clampToWorkArea();
+
+    bool m_lastCompact = false;
 
     QWidget *m_header = nullptr;
     QWidget *m_divider = nullptr;

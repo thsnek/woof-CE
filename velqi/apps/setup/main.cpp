@@ -1,6 +1,8 @@
+#include "AndroidSetupWizard.h"
 #include "VelqiIcon.h"
 #include "VelqiIpc.h"
 #include "VelqiPerformance.h"
+#include "VelqiPlatform.h"
 #include "VelqiTheme.h"
 #include "VelqiWidgets.h"
 #include "VelqiWindow.h"
@@ -516,14 +518,23 @@ int main(int argc, char **argv) {
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("velqi-setup"));
     bool force = false;
+    bool forceAndroid = false;
     for (int i = 1; i < argc; ++i) {
-        if (QString::fromUtf8(argv[i]) == QLatin1String("--force")) force = true;
+        const QString a = QString::fromUtf8(argv[i]);
+        if (a == QLatin1String("--force")) force = true;
+        else if (a == QLatin1String("--android")) forceAndroid = true;
     }
+    const bool androidMode = forceAndroid || Velqi::Platform::instance().isAndroid();
     if (!force && (QFile::exists(QStringLiteral("/var/lib/velqi/setup-complete")) ||
                    QFile::exists(QDir::homePath() + QStringLiteral("/.config/velqi/setup-done")))) {
         return 0;
     }
     Velqi::Theme::instance().applyToApplication();
+    if (androidMode) {
+        AndroidSetupWizard wiz;
+        wiz.show();
+        return app.exec();
+    }
     SetupWizard wiz;
     wiz.show();
     return app.exec();

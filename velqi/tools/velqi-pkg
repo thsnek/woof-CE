@@ -11,15 +11,43 @@ APP_INDEX_SIG_URL="${APP_INDEX_SIG_URL:-${REPO_BASE_URL}/index.json.sig}"
 PUBLIC_KEY_PATH="${PUBLIC_KEY_PATH:-/etc/velqi/keys/release.pub}"
 VERIFY_SIGNATURES="${VERIFY_SIGNATURES:-1}"
 
-STATE_DIR="${VELQI_PKG_STATE:-/var/lib/velqi}"
-APPS_DIR="${VELQI_APPS_DIR:-/opt/velqi/apps}"
-BIN_DIR="${VELQI_BIN_DIR:-/usr/local/bin}"
-DESKTOP_DIR="${VELQI_DESKTOP_DIR:-/usr/local/share/applications}"
-SEED_INDEX="${VELQI_SEED_INDEX:-/usr/share/velqi/repo-seed/index.json}"
+IS_ANDROID="${VELQI_ANDROID:-0}"
+if [ "$IS_ANDROID" = "0" ] && { [ -n "${TERMUX_VERSION:-}" ] || [ -f /etc/velqi/android-runtime ]; }; then
+    IS_ANDROID=1
+fi
+PREFIX_DIR="${VELQI_PREFIX:-${PREFIX:-/usr}}"
 
-CATALOG="${VELQI_CATALOG:-/usr/share/velqi/catalog.tsv}"
-HOST_ARCH="$(dpkg --print-architecture)"
-case "$HOST_ARCH" in amd64) HOST_ARCH=x86_64 ;; i386) HOST_ARCH=i686 ;; esac
+if [ "$IS_ANDROID" = "1" ] && [ "$(id -u)" -ne 0 ]; then
+    STATE_DIR="${VELQI_PKG_STATE:-${HOME}/.local/share/velqi/pkg}"
+    APPS_DIR="${VELQI_APPS_DIR:-${HOME}/.local/share/velqi/apps}"
+    BIN_DIR="${VELQI_BIN_DIR:-${HOME}/.local/bin}"
+    DESKTOP_DIR="${VELQI_DESKTOP_DIR:-${HOME}/.local/share/applications}"
+else
+    STATE_DIR="${VELQI_PKG_STATE:-/var/lib/velqi}"
+    APPS_DIR="${VELQI_APPS_DIR:-/opt/velqi/apps}"
+    BIN_DIR="${VELQI_BIN_DIR:-/usr/local/bin}"
+    DESKTOP_DIR="${VELQI_DESKTOP_DIR:-/usr/local/share/applications}"
+fi
+SEED_INDEX="${VELQI_SEED_INDEX:-${PREFIX_DIR}/share/velqi/repo-seed/index.json}"
+
+if [ -z "${VELQI_CATALOG:-}" ]; then
+    if [ "$IS_ANDROID" = "1" ] && [ -f "${PREFIX_DIR}/share/velqi/catalog-android.tsv" ]; then
+        CATALOG="${PREFIX_DIR}/share/velqi/catalog-android.tsv"
+    elif [ -f "${PREFIX_DIR}/share/velqi/catalog.tsv" ]; then
+        CATALOG="${PREFIX_DIR}/share/velqi/catalog.tsv"
+    else
+        CATALOG="/usr/share/velqi/catalog.tsv"
+    fi
+else
+    CATALOG="$VELQI_CATALOG"
+fi
+
+HOST_ARCH="$(dpkg --print-architecture 2>/dev/null || uname -m)"
+case "$HOST_ARCH" in
+    amd64) HOST_ARCH=x86_64 ;;
+    i386) HOST_ARCH=i686 ;;
+    arm64|aarch64) HOST_ARCH=aarch64 ;;
+esac
 mkdir -p "$STATE_DIR" "$APPS_DIR" "$BIN_DIR" "$DESKTOP_DIR"
 
 arch_matches() {
@@ -119,14 +147,19 @@ active_index_file() {
 # Combine the signed optional feed with the image's curated Debian names.
 # Never use seed versions, sizes or architecture claims for Debian packages.
 catalog() {
-    local idx
+    local idx extra_file
     idx="$(active_index_file)"
     [ -n "$idx" ] || idx=/dev/null
-    jq -n --slurpfile extra "$(dirname "$CATALOG")/appstream.json" --slurpfile feed "$idx" --rawfile names "$CATALOG" '
+    extra_file="$(dirname "$CATALOG")/appstream.json"
+    [ -f "$extra_file" ] || extra_file=/dev/null
+    jq -n --argjson android "$([ "$IS_ANDROID" = "1" ] && echo true || echo false)" \
+        --slurpfile extra "$extra_file" --slurpfile feed "$idx" --rawfile names "$CATALOG" '
         (($feed[0].packages // []) + [
           $names | split("\n")[] | select(length>0) | split("\t") |
           {id:.[0], deb_package:.[0], category:.[1], name:.[2]}
-        ]) | unique_by(.id) | map(. + ($extra[0][.deb_package // ""] // {}))'
+        ]) | unique_by(.id)
+        | map(select(($android | not) or (.category != "Drivers")))
+        | map(. + ($extra[0][.deb_package // ""] // {}))'
 }
 
 cmd_list_json() (

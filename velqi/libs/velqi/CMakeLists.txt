@@ -1,4 +1,5 @@
 add_library(velqi SHARED
+    VelqiPlatform.h VelqiPlatform.cpp
     VelqiPerformance.h VelqiPerformance.cpp
     VelqiTheme.h VelqiTheme.cpp
     VelqiIcon.h VelqiIcon.cpp

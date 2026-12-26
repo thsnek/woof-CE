@@ -1,7 +1,9 @@
 #include "SettingsWindow.h"
+#include "VelqiPlatform.h"
 
 #include <QApplication>
 #include <QClipboard>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -12,10 +14,12 @@
 #include <QRegularExpression>
 #include <QScreen>
 #include <QSettings>
+#include <QStorageInfo>
 #include <QSysInfo>
 #include <QTimer>
 
 #include <sys/utsname.h>
+#include <unistd.h>
 
 namespace VelqiSettings {
 
@@ -275,11 +279,141 @@ SysInfoSnapshot collectSystemInfo() {
     return snap;
 }
 
+SysInfoSnapshot collectAndroidSystemInfo() {
+    SysInfoSnapshot snap;
+    auto add = [&snap](const QString &k, const QString &v) {
+        const QString clean = v.trimmed().isEmpty() ? QStringLiteral("Unavailable") : v.trimmed();
+        snap.items.append({k, clean});
+        snap.plainText += QStringLiteral("%1: %2\n").arg(k, clean);
+    };
+
+    const auto &plat = Velqi::Platform::instance();
+    QString ver = readFirstLine(plat.prefixPath() + QStringLiteral("/share/velqi/version"));
+    if (ver.isEmpty()) ver = readFirstLine(QStringLiteral("/etc/velqi/version"));
+    if (ver.isEmpty()) ver = QStringLiteral("0.2.1");
+    add(QStringLiteral("Velqi Desktop Version"), QStringLiteral("%1 (Android / Termux:X11)").arg(ver));
+
+    const QString andVer = plat.androidVersion();
+    const QString devMdl = plat.androidDeviceModel();
+    add(QStringLiteral("Android Version"), andVer.isEmpty() ? QStringLiteral("Unavailable (Android getprop not exposed in this environment)") : andVer);
+    add(QStringLiteral("Android Device"), devMdl.isEmpty() ? QStringLiteral("Unavailable") : devMdl);
+
+    struct utsname uts {};
+    uname(&uts);
+    const QString arch = QString::fromUtf8(uts.machine);
+    const QString bits = (sizeof(void *) == 8) ? QStringLiteral("64-bit") : QStringLiteral("32-bit");
+    add(QStringLiteral("Architecture"), QStringLiteral("%1 (%2 userspace)").arg(arch, bits));
+    add(QStringLiteral("Android Host Kernel"), QStringLiteral("%1 %2").arg(QString::fromUtf8(uts.sysname), QString::fromUtf8(uts.release)));
+
+    // CPU model & available cores (supports both ARM64 Hardware/CPU implementer and x86 model name)
+    const QString cpuinfo = readFileAll(QStringLiteral("/proc/cpuinfo"));
+    QString cpuModel, hwLine;
+    int procCount = 0;
+    for (const QString &ln : cpuinfo.split('\n')) {
+        if (ln.startsWith(QLatin1String("processor"))) ++procCount;
+        else if (cpuModel.isEmpty() && ln.startsWith(QLatin1String("model name"))) cpuModel = ln.section(':', 1).trimmed();
+        else if (hwLine.isEmpty() && ln.startsWith(QLatin1String("Hardware"))) hwLine = ln.section(':', 1).trimmed();
+    }
+    const long onlineCores = sysconf(_SC_NPROCESSORS_ONLN);
+    const int cores = (onlineCores > 0) ? int(onlineCores) : procCount;
+    const QString socProp = plat.androidProperty(QStringLiteral("ro.soc.model"));
+    QString cpuDisplay = !socProp.isEmpty() ? socProp : (!hwLine.isEmpty() ? hwLine : cpuModel);
+    if (cpuDisplay.isEmpty()) cpuDisplay = QStringLiteral("%1 Processor").arg(arch);
+    add(QStringLiteral("Processor"), cores > 0 ? QStringLiteral("%1 (%2 available cores)").arg(cpuDisplay).arg(cores) : cpuDisplay);
+
+    // Host Memory vs Velqi Session Memory (strictly separated!)
+    const QString meminfo = readFileAll(QStringLiteral("/proc/meminfo"));
+    quint64 memTotalKb = 0, memAvailKb = 0;
+    for (const QString &ln : meminfo.split('\n')) {
+        if (ln.startsWith(QLatin1String("MemTotal:"))) memTotalKb = ln.simplified().section(' ', 1, 1).toULongLong();
+        else if (ln.startsWith(QLatin1String("MemAvailable:"))) memAvailKb = ln.simplified().section(' ', 1, 1).toULongLong();
+    }
+    add(QStringLiteral("Android Host Memory"),
+        memTotalKb ? QStringLiteral("%1 total · %2 available").arg(formatBytes(memTotalKb * 1024), formatBytes(memAvailKb * 1024))
+                   : QStringLiteral("Restricted by Android"));
+
+    // Sum RSS of accessible Velqi session processes
+    quint64 velqiRssKb = 0;
+    int velqiProcs = 0;
+    QDir procDir(QStringLiteral("/proc"));
+    for (const QString &pidStr : procDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        bool ok = false; pidStr.toInt(&ok);
+        if (!ok) continue;
+        const QString comm = readFirstLine(QStringLiteral("/proc/%1/comm").arg(pidStr));
+        if (!comm.startsWith(QLatin1String("velqi-")) && comm != QLatin1String("openbox")) continue;
+        const QString st = readFileAll(QStringLiteral("/proc/%1/status").arg(pidStr));
+        for (const QString &ln : st.split('\n')) {
+            if (ln.startsWith(QLatin1String("VmRSS:"))) {
+                velqiRssKb += ln.simplified().section(' ', 1, 1).toULongLong();
+                ++velqiProcs;
+                break;
+            }
+        }
+    }
+    add(QStringLiteral("Velqi Session Memory"),
+        velqiProcs > 0 ? QStringLiteral("%1 resident across %2 desktop process(es)").arg(formatBytes(velqiRssKb * 1024)).arg(velqiProcs)
+                       : QStringLiteral("Unavailable"));
+
+    // Storage info (Velqi Home + Android Shared Storage)
+    const QStorageInfo homeSt(QDir::homePath());
+    QString stStr = QStringLiteral("Velqi Home: %1 free / %2").arg(formatBytes(homeSt.bytesAvailable()), formatBytes(homeSt.bytesTotal()));
+    if (plat.hasAndroidStorageAccess()) {
+        const QStorageInfo sdSt(plat.androidStorageRoot());
+        if (sdSt.isValid() && sdSt.bytesTotal() > 0)
+            stStr += QStringLiteral(" · Shared Storage: %1 free / %2").arg(formatBytes(sdSt.bytesAvailable()), formatBytes(sdSt.bytesTotal()));
+    } else {
+        stStr += QStringLiteral(" · Shared Storage: not granted yet");
+    }
+    add(QStringLiteral("Storage"), stStr);
+
+    // Desktop Runtime, Display, Renderer & Termux Info
+    add(QStringLiteral("Desktop Runtime"), plat.runtimeDisplayName());
+    QString resStr = QStringLiteral("Unavailable");
+    if (QScreen *scr = QApplication::primaryScreen()) {
+        const QString orient = (scr->size().height() > scr->size().width()) ? QStringLiteral("Portrait") : QStringLiteral("Landscape");
+        resStr = QStringLiteral("%1 × %2 (%3 · Scale %4%)")
+            .arg(scr->size().width()).arg(scr->size().height()).arg(orient)
+            .arg(qRound(plat.displayScale() * 100.0));
+    }
+    add(QStringLiteral("Display Resolution"), resStr);
+    add(QStringLiteral("Display Server"), QStringLiteral("Termux:X11 (X11 %1 · Openbox)").arg(qEnvironmentVariable("DISPLAY", QStringLiteral(":0"))));
+    add(QStringLiteral("Graphics Renderer"), plat.graphicsRenderer());
+
+    const QString tv = plat.termuxVersion();
+    const QString tp = qEnvironmentVariable("PREFIX");
+    QString termuxStr = tv.isEmpty() ? QStringLiteral("Rootless Linux / Termux-compatible userspace") : tv;
+    if (!tp.isEmpty()) termuxStr += QStringLiteral(" (%1)").arg(tp);
+    add(QStringLiteral("Termux Environment"), termuxStr);
+
+    // Session Uptime (from session start marker, falling back to /proc/uptime)
+    QString upStr;
+    QFile sm(plat.stateDir() + QStringLiteral("/session-start-ts"));
+    if (sm.open(QIODevice::ReadOnly)) {
+        const qint64 startTs = QString::fromUtf8(sm.readAll()).trimmed().toLongLong();
+        const qint64 elapsed = qMax<qint64>(0, QDateTime::currentSecsSinceEpoch() - startTs);
+        const int h = int(elapsed / 3600);
+        const int m = int((elapsed % 3600) / 60);
+        upStr = h > 0 ? QStringLiteral("%1h %2m (session)").arg(h).arg(m) : QStringLiteral("%1m (session)").arg(m);
+    } else {
+        double upSec = readFirstLine(QStringLiteral("/proc/uptime")).section(' ', 0, 0).toDouble();
+        int totalMin = static_cast<int>(upSec / 60.0);
+        upStr = QStringLiteral("%1h %2m (host)").arg(totalMin / 60).arg(totalMin % 60);
+    }
+    add(QStringLiteral("Session Uptime"), upStr);
+    add(QStringLiteral("Installation Type"),
+        plat.runtimeKind() == Velqi::RuntimeKind::TermuxNative
+            ? QStringLiteral("Rootless Native Termux ($PREFIX)")
+            : QStringLiteral("Rootless Debian ARM64 PRoot + Native Termux:X11"));
+
+    return snap;
+}
+
 } // namespace
 
 QWidget *SettingsWindow::buildAboutPage() {
     QVBoxLayout *lay = nullptr;
     QWidget *page = makeScrollPage(m_stack, &lay);
+    const bool android = Velqi::Platform::instance().isAndroid();
 
     // Brand Header
     auto *hdrCard = new QWidget(page);
@@ -295,9 +429,10 @@ QWidget *SettingsWindow::buildAboutPage() {
 
     auto *titleCol = new QVBoxLayout();
     titleCol->setSpacing(2);
-    auto *nameLbl = new QLabel(QStringLiteral("Velqi OS 0.2.1"), hdrCard);
+    auto *nameLbl = new QLabel(android ? QStringLiteral("Velqi Desktop 0.2.1") : QStringLiteral("Velqi OS 0.2.1"), hdrCard);
     nameLbl->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::HeadlineMedium));
-    auto *subLbl = new QLabel(QStringLiteral("Debian Bookworm · Woof-CE"), hdrCard);
+    auto *subLbl = new QLabel(android ? QStringLiteral("Android / Termux:X11 Edition · Native ARM64")
+                                      : QStringLiteral("Debian Bookworm · Woof-CE"), hdrCard);
     subLbl->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::LabelMedium));
     subLbl->setWordWrap(true);
     titleCol->addWidget(nameLbl);
@@ -311,13 +446,15 @@ QWidget *SettingsWindow::buildAboutPage() {
     hlay->addWidget(copyBtn);
     lay->addWidget(hdrCard);
 
-    auto *snap = new SysInfoSnapshot(collectSystemInfo());
+    auto *snap = new SysInfoSnapshot(android ? collectAndroidSystemInfo() : collectSystemInfo());
     connect(page, &QObject::destroyed, [snap]() { delete snap; });
 
-    connect(copyBtn, &QAbstractButton::clicked, page, [copyBtn, snap]() {
-        *snap = collectSystemInfo();
+    connect(copyBtn, &QAbstractButton::clicked, page, [copyBtn, snap, android]() {
+        *snap = android ? collectAndroidSystemInfo() : collectSystemInfo();
         if (QClipboard *cb = QApplication::clipboard())
             cb->setText(snap->plainText);
+        if (android)
+            Velqi::Platform::instance().syncClipboardToAndroid();
         copyBtn->setText(QStringLiteral("Copied"));
         QTimer::singleShot(1800, copyBtn, [copyBtn]() {
             copyBtn->setText(QStringLiteral("Copy System Info"));
@@ -326,7 +463,9 @@ QWidget *SettingsWindow::buildAboutPage() {
 
     QMap<QString, QString> values;
     for (const auto &item : snap->items) values.insert(item.first, item.second);
-    nameLbl->setText("Velqi OS " + values["Velqi OS Version"].section(' ', 0, 0));
+    if (!android)
+        nameLbl->setText("Velqi OS " + values["Velqi OS Version"].section(' ', 0, 0));
+
     auto section = [&](QVBoxLayout *target, const QString &heading, const QStringList &keys) {
         target->addWidget(new Velqi::SectionHeader(heading, page));
         auto *grid = new QGridLayout;
@@ -348,21 +487,38 @@ QWidget *SettingsWindow::buildAboutPage() {
         }
         target->addLayout(grid);
     };
-    section(lay, "Hardware", {"Processor", "Graphics (GPU)", "Screen Resolution", "Refresh Rate"});
-    section(lay, "Memory", {"Memory (RAM)", "Swap & ZRAM"});
-    section(lay, "Storage", {"Storage Devices"});
-    section(lay, "Software", {"Base Distribution", "Desktop & Display"});
-    section(lay, "System", {"CPU Architecture", "Installation Type", "System Uptime"});
-    auto *toggle = new QCheckBox("Show advanced information", page);
-    auto *details = new QWidget(page);
-    auto *advanced = new QVBoxLayout(details);
-    advanced->setContentsMargins(0,0,0,0);
-    section(advanced, "Advanced", {"Build", "Linux Kernel", "CPU Cores", "CPU Frequency",
-                                    "System & Motherboard", "Firmware", "Virtualization", "Active System Slot"});
-    details->hide();
-    connect(toggle, &QCheckBox::toggled, details, &QWidget::setVisible);
-    lay->addWidget(toggle);
-    lay->addWidget(details);
+
+    if (android) {
+        section(lay, "Device & Android Host", {"Android Version", "Android Device", "Processor", "Architecture"});
+        section(lay, "Memory & Storage", {"Android Host Memory", "Velqi Session Memory", "Storage"});
+        section(lay, "Desktop & Graphics", {"Desktop Runtime", "Display Resolution", "Display Server", "Graphics Renderer"});
+        auto *toggle = new QCheckBox("Show advanced information", page);
+        auto *details = new QWidget(page);
+        auto *advanced = new QVBoxLayout(details);
+        advanced->setContentsMargins(0, 0, 0, 0);
+        section(advanced, "Environment & Session", {"Velqi Desktop Version", "Android Host Kernel", "Termux Environment",
+                                                    "Installation Type", "Session Uptime"});
+        details->hide();
+        connect(toggle, &QCheckBox::toggled, details, &QWidget::setVisible);
+        lay->addWidget(toggle);
+        lay->addWidget(details);
+    } else {
+        section(lay, "Hardware", {"Processor", "Graphics (GPU)", "Screen Resolution", "Refresh Rate"});
+        section(lay, "Memory", {"Memory (RAM)", "Swap & ZRAM"});
+        section(lay, "Storage", {"Storage Devices"});
+        section(lay, "Software", {"Base Distribution", "Desktop & Display"});
+        section(lay, "System", {"CPU Architecture", "Installation Type", "System Uptime"});
+        auto *toggle = new QCheckBox("Show advanced information", page);
+        auto *details = new QWidget(page);
+        auto *advanced = new QVBoxLayout(details);
+        advanced->setContentsMargins(0,0,0,0);
+        section(advanced, "Advanced", {"Build", "Linux Kernel", "CPU Cores", "CPU Frequency",
+                                        "System & Motherboard", "Firmware", "Virtualization", "Active System Slot"});
+        details->hide();
+        connect(toggle, &QCheckBox::toggled, details, &QWidget::setVisible);
+        lay->addWidget(toggle);
+        lay->addWidget(details);
+    }
     lay->addStretch();
     return page;
 }

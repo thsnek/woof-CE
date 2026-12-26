@@ -1,10 +1,13 @@
 #include "VelqiIcon.h"
 #include "VelqiPerformance.h"
+#include "VelqiPlatform.h"
 #include "VelqiTheme.h"
 #include "VelqiWidgets.h"
 
 #include <QApplication>
+#include <QCryptographicHash>
 #include <QDateTime>
+#include <QDir>
 #include <QFile>
 #include <QHBoxLayout>
 #include <QImage>
@@ -15,18 +18,35 @@
 #include <QPainter>
 #include <QProcess>
 #include <QScreen>
+#include <QSettings>
 #include <QSvgRenderer>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
 
+#if !defined(__ANDROID__)
 #include <crypt.h>
-#include <pwd.h>
 #include <shadow.h>
+#endif
+#include <pwd.h>
 #include <unistd.h>
 
 static bool verifySystemPassword(const QString &user, const QString &pass, bool *emptyAllowed) {
     if (emptyAllowed) *emptyAllowed = false;
+
+    if (Velqi::Platform::instance().isAndroid()) {
+        QSettings ls(QDir::homePath() + QStringLiteral("/.config/velqi/lock.conf"), QSettings::IniFormat);
+        const QString salt = ls.value(QStringLiteral("salt")).toString();
+        const QString hash = ls.value(QStringLiteral("sha256")).toString();
+        if (hash.isEmpty()) {
+            if (emptyAllowed) *emptyAllowed = true;
+            return true;
+        }
+        const QByteArray calc = QCryptographicHash::hash((salt + pass).toUtf8(), QCryptographicHash::Sha256).toHex();
+        return QString::fromLatin1(calc) == hash;
+    }
+
+#if !defined(__ANDROID__)
     struct spwd *sp = getspnam(user.toUtf8().constData());
     const char *hash = nullptr;
     if (sp && sp->sp_pwdp) {
@@ -41,6 +61,11 @@ static bool verifySystemPassword(const QString &user, const QString &pass, bool 
     }
     char *res = crypt(pass.toUtf8().constData(), hash);
     return res && strcmp(res, hash) == 0;
+#else
+    Q_UNUSED(user); Q_UNUSED(pass);
+    if (emptyAllowed) *emptyAllowed = true;
+    return true;
+#endif
 }
 
 class LockScreen : public QWidget {
@@ -53,19 +78,22 @@ public:
         const auto &p = t.palette();
         t.applyToApplication();
 
-        if (QScreen *scr = QApplication::primaryScreen())
+        if (QScreen *scr = QApplication::primaryScreen()) {
             setGeometry(scr->geometry());
-        else
+            connect(scr, &QScreen::geometryChanged, this, [this](const QRect &g) { setGeometry(g); update(); });
+        } else {
             resize(1280, 720);
+        }
 
         struct passwd *pw = getpwuid(getuid());
-        m_user = pw ? QString::fromUtf8(pw->pw_name) : qEnvironmentVariable("USER", QStringLiteral("root"));
+        m_user = pw ? QString::fromUtf8(pw->pw_name) : qEnvironmentVariable("USER", QStringLiteral("velqi"));
 
         bool emptyOk = false;
         verifySystemPassword(m_user, QString(), &emptyOk);
+        const bool android = Velqi::Platform::instance().isAndroid();
 
         auto *root = new QVBoxLayout(this);
-        root->setContentsMargins(42, 48, 42, 32);
+        root->setContentsMargins(28, 36, 28, 28);
         root->setSpacing(0);
 
         root->addStretch(2);
@@ -74,7 +102,7 @@ public:
         m_clock = new QLabel(this);
         m_clock->setAlignment(Qt::AlignCenter);
         QFont cf = t.font(Velqi::TypeRole::DisplayLarge);
-        cf.setPixelSize(78);
+        cf.setPixelSize(width() < 540 ? 60 : 78);
         cf.setWeight(QFont::Medium);
         m_clock->setFont(cf);
         m_clock->setStyleSheet(QStringLiteral("color: #F4F5F7; background: transparent;"));
@@ -87,7 +115,7 @@ public:
         root->addWidget(m_clock);
         root->addSpacing(4);
         root->addWidget(m_date);
-        root->addSpacing(44);
+        root->addSpacing(36);
 
         // Minimalist Velqi Mark Emblem
         auto *avatar = new QLabel(this);
@@ -105,9 +133,9 @@ public:
         root->addWidget(userLbl);
         root->addSpacing(22);
 
-        // Open Clean Unlock Input (no card box)
+        // Open Clean Unlock Input (clamped for portrait phones)
         auto *inputBar = new QWidget(this);
-        inputBar->setFixedSize(312, 44);
+        inputBar->setFixedSize(qMin(312, qMax(240, width() - 56)), Velqi::Platform::instance().isTouchMode() ? 50 : 44);
         inputBar->setStyleSheet(QStringLiteral(
             "QWidget { background: rgba(24,25,30,0.82); border: 1px solid rgba(255,255,255,0.18); border-radius: 11px; }"
         ));
@@ -118,11 +146,12 @@ public:
         m_pass = new QLineEdit(inputBar);
         m_pass->setEchoMode(QLineEdit::Password);
         m_pass->setFrame(false);
-        m_pass->setPlaceholderText(emptyOk ? QStringLiteral("Press Enter to unlock") : QStringLiteral("Enter password"));
+        m_pass->setPlaceholderText(emptyOk ? QStringLiteral("Tap arrow or press Enter to unlock")
+                                           : (android ? QStringLiteral("Enter Velqi session PIN") : QStringLiteral("Enter password")));
         m_pass->setStyleSheet(QStringLiteral("background: transparent; border: none; color: #F4F5F7; font-size: 13px; padding: 0;"));
         connect(m_pass, &QLineEdit::returnPressed, this, &LockScreen::tryUnlock);
 
-        auto *goBtn = new Velqi::IconButton(QStringLiteral("arrow-right"), 34, 17, Velqi::IconButton::Filled, inputBar);
+        auto *goBtn = new Velqi::IconButton(QStringLiteral("arrow-right"), Velqi::Platform::instance().isTouchMode() ? 40 : 34, 17, Velqi::IconButton::Filled, inputBar);
         connect(goBtn, &QAbstractButton::clicked, this, &LockScreen::tryUnlock);
 
         ilay->addWidget(m_pass, 1);
@@ -137,14 +166,14 @@ public:
 
         root->addStretch(3);
 
-        // Calm bottom row with single unified Power menu button
+        // Calm bottom row with single unified Power / Session button
         auto *bottom = new QHBoxLayout();
         bottom->setSpacing(8);
-        auto *ver = new QLabel(QStringLiteral("Velqi OS 0.2.1"), this);
+        auto *ver = new QLabel(android ? QStringLiteral("Velqi Desktop 0.2.1 · Android") : QStringLiteral("Velqi OS 0.2.1"), this);
         ver->setFont(t.font(Velqi::TypeRole::LabelMedium));
         ver->setStyleSheet(QStringLiteral("color: rgba(244,245,247,0.65); background: transparent;"));
 
-        auto *powerBtn = new Velqi::Button(QStringLiteral("Power"), Velqi::Button::Tonal, this);
+        auto *powerBtn = new Velqi::Button(android ? QStringLiteral("Session") : QStringLiteral("Power"), Velqi::Button::Tonal, this);
         powerBtn->setIconName(QStringLiteral("power"), 15);
         connect(powerBtn, &QAbstractButton::clicked, this, [this]() {
             Velqi::PowerMenuDialog dlg(this);

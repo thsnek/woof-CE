@@ -48,6 +48,7 @@ public:
                         Style style = Standard, QWidget *parent = nullptr);
 
     void setIconName(const QString &name);
+    void setButtonSize(int buttonSize, int iconSize);
     void setActive(bool active);
     bool isActive() const { return m_active; }
     QSize sizeHint() const override { return QSize(m_size, m_size); }
@@ -292,7 +293,7 @@ protected:
 class PowerMenuDialog : public QDialog {
     Q_OBJECT
 public:
-    enum Action { Cancel, Lock, Logout, Suspend, Reboot, Shutdown };
+    enum Action { Cancel, Lock, Logout, Suspend, Reboot, Shutdown, RestartDesktop, StopSession };
     explicit PowerMenuDialog(QWidget *parent = nullptr);
     Action selectedAction() const { return m_action; }
     static bool suspendSupported();

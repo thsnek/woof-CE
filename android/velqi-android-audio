@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# velqi-android-audio — Native Termux PulseAudio diagnostics & playback verification for Velqi Desktop
+set -euo pipefail
+
+CMD="${1:-status}"
+
+cmd_status() {
+    if ! command -v pactl >/dev/null 2>&1; then
+        echo "backend=unavailable"
+        echo "detail=pactl not found (install pulseaudio / pulseaudio-utils)"
+        return 1
+    fi
+    if ! pactl info >/dev/null 2>&1; then
+        echo "backend=pulseaudio-stopped"
+        echo "detail=PulseAudio server not reachable on PULSE_SERVER=${PULSE_SERVER:-default}"
+        return 1
+    fi
+    local sink vol mute bt="false"
+    sink="$(pactl info | awk -F': ' '/^Default Sink:/{print $2; exit}')"
+    vol="$(pactl get-sink-volume @DEFAULT_SINK@ 2>/dev/null | grep -oE '[0-9]+%' | head -n1 || echo '70%')"
+    mute="$(pactl get-sink-mute @DEFAULT_SINK@ 2>/dev/null | awk '{print $2}' || echo 'no')"
+    if pactl list sinks 2>/dev/null | grep -qiE 'bluez|bluetooth|a2dp'; then
+        bt="true"
+    fi
+    echo "backend=pulseaudio"
+    echo "sink=${sink:-unknown}"
+    echo "volume=${vol}"
+    echo "muted=${mute}"
+    echo "bluetooth=${bt}"
+}
+
+cmd_test() {
+    if ! command -v pactl >/dev/null 2>&1 || ! pactl info >/dev/null 2>&1; then
+        echo "[velqi-android-audio] ERROR: PulseAudio is not running." >&2
+        return 1
+    fi
+    local tmpwav
+    tmpwav="$(mktemp /tmp/velqi-tone-XXXXXX.wav)"
+    trap 'rm -f "$tmpwav"' RETURN
+
+    # Synthesize a clean 350ms 523.25 Hz (C5) soft-envelope PCM WAV test chime
+    python3 - "$tmpwav" <<'PY'
+import math, struct, sys, wave
+out = sys.argv[1]
+rate = 22050
+dur = 0.35
+n = int(rate * dur)
+with wave.open(out, 'wb') as wf:
+    wf.setnchannels(1)
+    wf.setsampwidth(2)
+    wf.setframerate(rate)
+    frames = bytearray()
+    for i in range(n):
+        t = i / rate
+        env = min(1.0, i / (rate * 0.02)) * max(0.0, 1.0 - (i / n))
+        sample = int(11000 * env * (0.7 * math.sin(2 * math.pi * 523.25 * t) + 0.3 * math.sin(2 * math.pi * 659.25 * t)))
+        frames += struct.pack('<h', sample)
+    wf.writeframes(frames)
+PY
+
+    if command -v paplay >/dev/null 2>&1; then
+        paplay "$tmpwav"
+        echo "[velqi-android-audio] Playback verified via paplay ($(stat -c%s "$tmpwav") bytes WAV)."
+    elif command -v pacat >/dev/null 2>&1; then
+        pacat --playback "$tmpwav"
+        echo "[velqi-android-audio] Playback verified via pacat."
+    else
+        echo "[velqi-android-audio] ERROR: Neither paplay nor pacat is installed." >&2
+        return 1
+    fi
+}
+
+cmd_diagnose() {
+    echo "=== Velqi Android Audio Diagnostics ==="
+    echo "PULSE_SERVER=${PULSE_SERVER:-<default>}"
+    echo "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-<unset>}"
+    if command -v pactl >/dev/null 2>&1; then
+        pactl info 2>&1 || true
+        echo "--- Sinks ---"
+        pactl list short sinks 2>&1 || true
+        echo "--- Sources ---"
+        pactl list short sources 2>&1 || true
+    else
+        echo "pactl not installed."
+    fi
+}
+
+cmd_restart() {
+    pulseaudio --kill 2>/dev/null || true
+    sleep 0.4
+    if [ -n "${TERMUX_VERSION:-}" ] || [ -d /data/data/com.termux/files/usr ]; then
+        pulseaudio --start --exit-idle-time=-1 \
+            --load="module-native-protocol-tcp auth-ip-acl=127.0.0.1 auth-anonymous=1" \
+            2>/dev/null || pulseaudio --start --exit-idle-time=-1
+    else
+        pulseaudio --start --exit-idle-time=-1 2>/dev/null || true
+    fi
+    cmd_status
+}
+
+case "$CMD" in
+    status)   cmd_status ;;
+    test)     cmd_test ;;
+    diagnose) cmd_diagnose ;;
+    restart)  cmd_restart ;;
+    *)
+        echo "Usage: velqi-android-audio {status|test|diagnose|restart}" >&2
+        exit 1
+        ;;
+esac

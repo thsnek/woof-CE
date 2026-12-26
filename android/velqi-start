@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+# velqi-start — Single-command Android / Termux:X11 launcher for Velqi Desktop
+# Automatically starts PulseAudio, optional VirGL GPU acceleration (with software fallback),
+# native Termux:X11 :0, clipboard sync bridge, and the Velqi Desktop session.
+set -euo pipefail
+
+STATE_DIR="${VELQI_STATE_DIR:-${HOME}/.local/share/velqi}"
+CONF_DIR="${HOME}/.config/velqi"
+LOG_DIR="${STATE_DIR}/logs"
+RUNTIME_CONF="${STATE_DIR}/runtime.conf"
+mkdir -p "$STATE_DIR" "$CONF_DIR" "$LOG_DIR"
+
+# Defaults (overridden by ~/.local/share/velqi/runtime.conf)
+VELQI_RUNTIME="${VELQI_RUNTIME:-proot}"
+PROOT_DISTRO_NAME="${PROOT_DISTRO_NAME:-debian}"
+VELQI_DISPLAY="${VELQI_DISPLAY:-:0}"
+VELQI_GPU="${VELQI_GPU:-auto}" # auto | virgl | software
+[ -f "$RUNTIME_CONF" ] && . "$RUNTIME_CONF"
+
+# Parse optional CLI flags
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --software) VELQI_GPU="software" ;;
+        --virgl)    VELQI_GPU="virgl" ;;
+        --native)   VELQI_RUNTIME="native" ;;
+        --proot)    VELQI_RUNTIME="proot" ;;
+        --display)  shift; VELQI_DISPLAY="${1:-:0}" ;;
+        --help|-h)
+            echo "Usage: velqi-start [--software|--virgl] [--proot|--native] [--display :0]"
+            exit 0
+            ;;
+    esac
+    shift || true
+done
+
+echo "[velqi-start] Starting Velqi Desktop (${VELQI_RUNTIME} runtime on ${VELQI_DISPLAY})..."
+
+# 1. Clean up stale PIDs/locks from crashed or Android-killed sessions
+if [ -f "${STATE_DIR}/session.pid" ]; then
+    OLD_PID="$(cat "${STATE_DIR}/session.pid" 2>/dev/null || true)"
+    if [ -n "$OLD_PID" ] && ! kill -0 "$OLD_PID" 2>/dev/null; then
+        echo "[velqi-start] Recovering from interrupted previous session..."
+        rm -f "${STATE_DIR}"/*.pid 2>/dev/null || true
+    fi
+fi
+
+# 2. Verify Termux:X11 availability when running on Android
+if [ -d /data/data/com.termux/files/usr ]; then
+    if ! command -v termux-x11 >/dev/null 2>&1; then
+        echo "[velqi-start] ERROR: 'termux-x11' command not found." >&2
+        echo "  1) Install the Termux:X11 Android APK from GitHub Releases." >&2
+        echo "  2) Inside Termux run: pkg install x11-repo && pkg install termux-x11-nightly" >&2
+        exit 1
+    fi
+fi
+
+# 3. Start native Termux PulseAudio (OpenSL ES / AAudio + localhost TCP bridge for PRoot)
+if command -v pulseaudio >/dev/null 2>&1; then
+    if ! pactl info >/dev/null 2>&1; then
+        echo "[velqi-start] Starting PulseAudio service..."
+        pulseaudio --start --exit-idle-time=-1 \
+            --load="module-native-protocol-tcp auth-ip-acl=127.0.0.1 auth-anonymous=1" \
+            >"${LOG_DIR}/pulseaudio.log" 2>&1 || \
+        pulseaudio --start --exit-idle-time=-1 >"${LOG_DIR}/pulseaudio.log" 2>&1 || true
+        touch "${STATE_DIR}/pulse-started-by-velqi"
+    fi
+fi
+export PULSE_SERVER="127.0.0.1"
+
+# 4. Optional Hardware GPU acceleration (virgl_test_server_android) with automatic software fallback
+GPU_ENV="LIBGL_ALWAYS_SOFTWARE=1"
+if [ "$VELQI_GPU" != "software" ] && command -v virgl_test_server_android >/dev/null 2>&1; then
+    if ! pgrep -x virgl_test_server_android >/dev/null 2>&1; then
+        virgl_test_server_android >"${LOG_DIR}/virgl.log" 2>&1 &
+        echo $! > "${STATE_DIR}/virgl.pid"
+        sleep 0.4
+    fi
+    if pgrep -x virgl_test_server_android >/dev/null 2>&1; then
+        GPU_ENV="GALLIUM_DRIVER=virpipe MESA_GL_VERSION_OVERRIDE=4.0"
+        echo "[velqi-start] Hardware GPU bridge active (virglrenderer-android)."
+    else
+        echo "[velqi-start] VirGL unavailable on this GPU — falling back cleanly to software rendering."
+    fi
+else
+    echo "[velqi-start] Using reliable software/2D X11 rendering."
+fi
+
+# 5. Start native Termux:X11 server (when on Android)
+export DISPLAY="$VELQI_DISPLAY"
+if command -v termux-x11 >/dev/null 2>&1; then
+    if ! pgrep -f "termux.x11.Loader" >/dev/null 2>&1 && ! pgrep -x termux-x11 >/dev/null 2>&1; then
+        termux-x11 "$VELQI_DISPLAY" -ac >"${LOG_DIR}/termux-x11.log" 2>&1 &
+        echo $! > "${STATE_DIR}/x11.pid"
+        sleep 1.2
+    fi
+    # Bring Termux:X11 companion app to foreground
+    if command -v am >/dev/null 2>&1; then
+        am start --user 0 -n com.termux.x11/com.termux.x11.MainActivity >/dev/null 2>&1 || true
+    fi
+fi
+
+# 6. Start low-power bidirectional Android <-> X11 clipboard bridge if Termux:API is installed
+if command -v velqi-android-clipboard >/dev/null 2>&1; then
+    velqi-android-clipboard daemon >"${LOG_DIR}/clipboard.log" 2>&1 &
+fi
+
+# Record session start timestamp for About page Session Uptime
+date +%s > "${STATE_DIR}/session-start-ts"
+
+# Read configured UI display scale for Qt5 HiDPI
+SCALE="1.0"
+if [ -f "${CONF_DIR}/input-mode.conf" ]; then
+    SVAL="$(awk -F= '/^display_scale=/{print $2; exit}' "${CONF_DIR}/input-mode.conf" 2>/dev/null || true)"
+    [ -n "$SVAL" ] && SCALE="$SVAL"
+fi
+
+# 7. Launch Velqi Desktop session inside selected runtime
+launch_desktop_cmd() {
+    cat <<'EOS'
+export VELQI_ANDROID=1
+export QT_QPA_PLATFORM=xcb
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/velqi-runtime-$(id -u)}"
+mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+mkdir -p "$HOME/.config/velqi" "$HOME/.config/autostart" "$HOME/Documents" "$HOME/Downloads" "$HOME/Pictures" "$HOME/Notes"
+
+# Apply persisted keyboard layout if xset/setxkbmap available
+if [ -f "$HOME/.config/velqi/input.conf" ] && command -v setxkbmap >/dev/null 2>&1; then
+    KB="$(awk -F= '/^keyboard_layout=/{print $2; exit}' "$HOME/.config/velqi/input.conf")"
+    [ -n "$KB" ] && setxkbmap "$KB" 2>/dev/null || true
+fi
+
+# Start Openbox EWMH WM
+OB_CFG="${VELQI_PREFIX:-${PREFIX:-/usr}}/share/velqi/openbox/rc.xml"
+[ -f "$OB_CFG" ] || OB_CFG="/usr/share/velqi/openbox/rc.xml"
+if command -v openbox >/dev/null 2>&1; then
+    openbox --config-file "$OB_CFG" >/dev/null 2>&1 &
+    WM_PID=$!
+fi
+sleep 0.15
+
+# Start single-process Velqi Shell
+export VELQI_SESSION_PID=$$
+velqi-shell &
+SHELL_PID=$!
+
+# Launch Android First-Time Setup once on first boot
+if [ ! -f "$HOME/.config/velqi/setup-done" ] && command -v velqi-setup >/dev/null 2>&1; then
+    (sleep 0.6 && velqi-setup --android) &
+fi
+
+# Launch user autostart desktop entries
+for df in "$HOME/.config/autostart"/*.desktop; do
+    [ -f "$df" ] || continue
+    grep -qi '^Hidden=true' "$df" && continue
+    CMD="$(awk -F= '/^Exec=/{sub(/^Exec=/, ""); print; exit}' "$df")"
+    [ -n "$CMD" ] && sh -c "$CMD" >/dev/null 2>&1 &
+done
+
+wait "$SHELL_PID"
+[ -n "${WM_PID:-}" ] && kill "$WM_PID" 2>/dev/null || true
+EOS
+}
+
+if [ "$VELQI_RUNTIME" = "proot" ] && command -v proot-distro >/dev/null 2>&1; then
+    STORAGE_BIND=""
+    [ -d "${HOME}/storage" ] && STORAGE_BIND="--bind ${HOME}/storage:/root/storage"
+    TERMUX_TMP="${PREFIX:-/data/data/com.termux/files/usr}/tmp"
+    X11_BIND=""
+    [ -d "$TERMUX_TMP" ] && X11_BIND="--bind ${TERMUX_TMP}:/tmp"
+    # shellcheck disable=SC2086
+    proot-distro login "$PROOT_DISTRO_NAME" --shared-tmp $STORAGE_BIND $X11_BIND -- \
+        env DISPLAY="$VELQI_DISPLAY" PULSE_SERVER="127.0.0.1" \
+            VELQI_ANDROID=1 VELQI_RUNTIME="termux-proot" \
+            TERMUX_VERSION="${TERMUX_VERSION:-}" QT_SCALE_FACTOR="$SCALE" \
+            $GPU_ENV \
+            bash -c "$(launch_desktop_cmd)" >"${LOG_DIR}/session.log" 2>&1 &
+    echo $! > "${STATE_DIR}/session.pid"
+else
+    env DISPLAY="$VELQI_DISPLAY" PULSE_SERVER="127.0.0.1" \
+        VELQI_ANDROID=1 VELQI_RUNTIME="termux-native" \
+        VELQI_PREFIX="${VELQI_PREFIX:-${PREFIX:-/usr}}" \
+        QT_SCALE_FACTOR="$SCALE" \
+        $GPU_ENV \
+        bash -c "$(launch_desktop_cmd)" >"${LOG_DIR}/session.log" 2>&1 &
+    echo $! > "${STATE_DIR}/session.pid"
+fi
+
+echo "[velqi-start] Velqi Desktop is running (PID $(cat "${STATE_DIR}/session.pid"))."
+echo "[velqi-start] Switch to the Termux:X11 app. Run 'velqi-stop' anytime to exit cleanly."

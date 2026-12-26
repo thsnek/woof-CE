@@ -1,0 +1,104 @@
+{
+  "schema_version": 1,
+  "edition": "velqi-desktop-android",
+  "version": "0.2.1",
+  "target_architecture": "aarch64",
+  "min_android_api": 26,
+  "min_android_version": "8.0",
+  "recommended_ram_mb": 4096,
+  "min_storage_mb": {
+    "proot": 1400,
+    "native": 700
+  },
+  "runtimes": {
+    "proot": {
+      "label": "Debian Bookworm ARM64 PRoot + Native Termux:X11 (Recommended)",
+      "description": "Runs Termux:X11, PulseAudio, GPU acceleration, and clipboard bridge natively in Termux, with prebuilt ARM64 Velqi Desktop + full Debian Bookworm ARM64 Firefox ESR and games catalog inside proot-distro.",
+      "termux_host_packages": [
+        "x11-repo",
+        "termux-x11-nightly",
+        "pulseaudio",
+        "proot-distro",
+        "curl",
+        "tar",
+        "jq",
+        "xorg-xrandr"
+      ],
+      "termux_optional_packages": [
+        "virglrenderer-android",
+        "termux-api"
+      ],
+      "debian_arm64_packages": [
+        "openbox",
+        "libqt5core5a",
+        "libqt5gui5",
+        "libqt5widgets5",
+        "libqt5svg5",
+        "libqt5network5",
+        "libqt5x11extras5",
+        "qt5-gtk-platformtheme",
+        "pulseaudio-utils",
+        "x11-xserver-utils",
+        "x11-utils",
+        "xinput",
+        "xclip",
+        "dbus-x11",
+        "fonts-dejavu-core",
+        "fonts-noto-core",
+        "desktop-file-utils",
+        "jq",
+        "curl",
+        "ca-certificates",
+        "python3",
+        "firefox-esr",
+        "gnome-2048",
+        "gnome-mines",
+        "gnome-sudoku"
+      ]
+    },
+    "native": {
+      "label": "Native Termux ARM64 (Zero PRoot)",
+      "description": "Compiles and runs Velqi Desktop directly inside Termux $PREFIX on Android Bionic libc with zero PRoot overhead. Ideal for power users; uses Termux x11-repo packages.",
+      "termux_host_packages": [
+        "x11-repo",
+        "termux-x11-nightly",
+        "pulseaudio",
+        "openbox",
+        "qt5-qtbase",
+        "qt5-qtsvg",
+        "qt5-qtx11extras",
+        "cmake",
+        "ninja",
+        "clang",
+        "pkg-config",
+        "libx11",
+        "libxext",
+        "xorg-xrandr",
+        "xorg-xset",
+        "xorg-xinput",
+        "xclip",
+        "jq",
+        "curl",
+        "python",
+        "firefox"
+      ],
+      "termux_optional_packages": [
+        "virglrenderer-android",
+        "termux-api",
+        "mesa-zink"
+      ]
+    }
+  },
+  "default_browser": {
+    "proot": {
+      "package": "firefox-esr",
+      "engine": "Gecko (Mozilla Firefox ESR ARM64)",
+      "rationale": "Actively maintained security updates, full modern web standards, works rootlessly in PRoot without Chromium user-namespace sandbox failures."
+    },
+    "native": {
+      "package": "firefox",
+      "engine": "Gecko (Termux x11-repo Firefox ARM64)",
+      "rationale": "Native Bionic ARM64 build from Termux x11-repo with zero PRoot overhead."
+    }
+  }
+}

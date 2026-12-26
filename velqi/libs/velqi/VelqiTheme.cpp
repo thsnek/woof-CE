@@ -1,4 +1,5 @@
 #include "VelqiTheme.h"
+#include "VelqiPlatform.h"
 
 #include <QApplication>
 #include <QDir>
@@ -137,6 +138,9 @@ QString Theme::configPath() {
 }
 
 QString Theme::wallpaperPath(const QString &filename) {
+    const QString prefPath = Platform::instance().shareDir() + QStringLiteral("/wallpapers/") + filename;
+    if (QFile::exists(prefPath))
+        return prefPath;
     const QString sysPath = QStringLiteral("/usr/share/velqi/wallpapers/") + filename;
     if (QFile::exists(sysPath))
         return sysPath;
@@ -166,6 +170,11 @@ Theme::Theme(QObject *parent) : QObject(parent) {
     };
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, triggerReload);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, triggerReload);
+    connect(&Platform::instance(), &Platform::inputModeChanged, this, [this](InputMode) {
+        m_cachedStyleSheet.clear();
+        applyToApplication();
+        emit changed();
+    });
 }
 
 void Theme::ensureWatch() {
@@ -657,6 +666,45 @@ QString Theme::buildStyleSheet() const {
         .arg(p.surfaceContainerLow.name())       // %9
         .arg(p.onSurfaceVariant.name())          // %10
         .arg(m_fontFamily);                      // %11
+    if (Platform::instance().isTouchMode()) {
+        m_cachedStyleSheet += QStringLiteral(R"(
+            QLineEdit, QComboBox, QSpinBox {
+                min-height: 36px;
+                padding: 8px 12px;
+                border-radius: 10px;
+            }
+            QComboBox QAbstractItemView::item {
+                min-height: 38px;
+                padding: 8px 12px;
+            }
+            QMenu {
+                padding: 6px;
+                border-radius: 12px;
+            }
+            QMenu::item {
+                padding: 11px 18px;
+                border-radius: 8px;
+            }
+            QListWidget::item, QTreeWidget::item {
+                padding: 10px 12px;
+                border-radius: 10px;
+            }
+            QTableWidget::item {
+                padding: 10px 12px;
+            }
+            QTabBar::tab {
+                padding: 11px 18px;
+            }
+            QCheckBox::indicator, QRadioButton::indicator {
+                width: 22px;
+                height: 22px;
+            }
+            QScrollBar:vertical { width: 12px; margin: 4px 2px; }
+            QScrollBar::handle:vertical { min-height: 44px; border-radius: 5px; }
+            QScrollBar:horizontal { height: 12px; margin: 2px 4px; }
+            QScrollBar::handle:horizontal { min-width: 44px; border-radius: 5px; }
+        )");
+    }
     return m_cachedStyleSheet;
 }
 

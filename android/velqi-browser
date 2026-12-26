@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# velqi-browser — Android/ARM64 default browser launcher for Velqi Desktop
+set -euo pipefail
+
+export MOZ_ENABLE_WAYLAND=0
+export MOZ_USE_XINPUT2=1
+export GTK_THEME="${GTK_THEME:-Adwaita:dark}"
+
+# Respect user-configured default browser
+DEF_CONF="${HOME}/.config/velqi/defaults.conf"
+if [ -f "$DEF_CONF" ]; then
+    BIN="$(awk -F= '/^browser=/{print $2; exit}' "$DEF_CONF")"
+    if [ -n "$BIN" ] && command -v "$BIN" >/dev/null 2>&1; then
+        exec "$BIN" "$@"
+    fi
+fi
+
+# Prefer Firefox ESR (Debian ARM64 PRoot) or Firefox (Termux native x11-repo)
+if command -v firefox-esr >/dev/null 2>&1; then
+    exec firefox-esr "$@"
+elif command -v firefox >/dev/null 2>&1; then
+    exec firefox "$@"
+elif command -v chromium >/dev/null 2>&1; then
+    exec chromium --no-sandbox --disable-dev-shm-usage "$@"
+elif command -v falkon >/dev/null 2>&1; then
+    exec falkon "$@"
+elif command -v netsurf-gtk >/dev/null 2>&1; then
+    exec netsurf-gtk "$@"
+fi
+
+if command -v velqi-notify >/dev/null 2>&1; then
+    velqi-notify --app "Web Browser" --icon "globe" \
+        "No Browser Installed" \
+        "Install Firefox ESR, Chromium, or Falkon from Velqi Store." 2>/dev/null || true
+fi
+exit 1

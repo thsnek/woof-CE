@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# velqi-android-ctl — Session status, desktop restart, and interrupted-session recovery helper
+set -euo pipefail
+
+STATE_DIR="${VELQI_STATE_DIR:-${HOME}/.local/share/velqi}"
+CMD="${1:-status}"
+
+case "$CMD" in
+    status)
+        if pgrep -x velqi-shell >/dev/null 2>&1; then
+            echo "session=running"
+        else
+            echo "session=stopped"
+        fi
+        if pactl info >/dev/null 2>&1; then
+            echo "audio=running"
+        else
+            echo "audio=stopped"
+        fi
+        echo "runtime=${VELQI_RUNTIME:-unknown}"
+        echo "display=${DISPLAY:-:0}"
+        ;;
+    restart-desktop)
+        pkill -TERM -x velqi-shell 2>/dev/null || true
+        sleep 0.3
+        velqi-shell >/dev/null 2>&1 &
+        echo "[velqi-android-ctl] Velqi Shell restarted."
+        ;;
+    recover)
+        rm -f "${STATE_DIR}"/*.pid "${STATE_DIR}/session-start-ts"
+        pkill -TERM -x velqi-shell 2>/dev/null || true
+        pkill -TERM -x openbox 2>/dev/null || true
+        echo "[velqi-android-ctl] Cleared stale session locks. Run 'velqi-start' to relaunch."
+        ;;
+    *)
+        echo "Usage: velqi-android-ctl {status|restart-desktop|recover}" >&2
+        exit 1
+        ;;
+esac
