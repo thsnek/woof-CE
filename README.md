@@ -31,23 +31,23 @@ Velqi OS is a bootable fork of Puppy Linux for PCs and virtual machines. The des
 
 ## Downloads
 
-[Velqi OS 0.2.1](https://github.com/thsnek/velqios/releases/tag/v0.2.1) is an early pre-alpha based on Puppy Linux’s Woof-CE and Debian 12 (Bookworm). Both editions use Linux 6.18.71, Qt 5, X11 and Openbox.
+[Velqi OS 0.2.1 Revision 2](https://github.com/thsnek/velqios/releases/tag/v0.2.1-r2) is an early pre-alpha based on Puppy Linux’s Woof-CE and Debian 12 (Bookworm). Both editions use Linux 6.18.71, Qt 5, X11 and Openbox.
 
 | CPU | Live ISO and installer | Persistent VM disk |
 | :--- | :--- | :--- |
-| x86_64 / AMD64 (64-bit) | [ISO · 463.0 MB](https://github.com/thsnek/velqios/releases/download/v0.2.1/velqi-0.2.1-x86_64.iso) | [QCOW2 · 906.6 MB](https://github.com/thsnek/velqios/releases/download/v0.2.1/velqi-0.2.1-x86_64.qcow2) |
-| x86 / i686 (32-bit) | [ISO · 477.6 MB](https://github.com/thsnek/velqios/releases/download/v0.2.1/velqi-0.2.1-x86.iso) | [QCOW2 · 935.5 MB](https://github.com/thsnek/velqios/releases/download/v0.2.1/velqi-0.2.1-x86.qcow2) |
+| x86_64 / AMD64 (64-bit) | [ISO · 463.0 MB](https://github.com/thsnek/velqios/releases/download/v0.2.1-r2/velqi-0.2.1-x86_64.iso) | [QCOW2 · 906.6 MB](https://github.com/thsnek/velqios/releases/download/v0.2.1-r2/velqi-0.2.1-x86_64.qcow2) |
+| x86 / i686 (32-bit) | [ISO · 477.6 MB](https://github.com/thsnek/velqios/releases/download/v0.2.1-r2/velqi-0.2.1-x86.iso) | [QCOW2 · 935.7 MB](https://github.com/thsnek/velqios/releases/download/v0.2.1-r2/velqi-0.2.1-x86.qcow2) |
 
-Choose one image and download [SHA256SUMS](https://github.com/thsnek/velqios/releases/download/v0.2.1/SHA256SUMS) to the same directory. On Linux, run `sha256sum --check --ignore-missing SHA256SUMS` and confirm that your image is listed as **OK**. The sizes above are download sizes. Each QCOW2 provides a 6 GiB virtual disk shared between the OS and user data.
+Choose one image and download [SHA256SUMS](https://github.com/thsnek/velqios/releases/download/v0.2.1-r2/SHA256SUMS) to the same directory. On Linux, run `sha256sum --check --ignore-missing SHA256SUMS` and confirm that your image is listed as **OK**. The sizes above are download sizes. Each QCOW2 provides a 6 GiB virtual disk shared between the OS and user data.
 
 ## What changed in 0.2.1
 
-- The live ISO opens **Try Velqi OS** and **Install Velqi OS**. A desktop shortcut lets you install later. Disk boots have a separate first-time setup wizard.
+- The live ISO opens a movable, resizable welcome window with **Try Velqi OS** and **Install Velqi OS**. A labeled desktop icon lets you install later. Disk boots have a separate first-time setup wizard.
 - About groups system details and includes expandable technical information and **Copy System Info**. The desktop also has updated keyboard focus indicators, locale configuration and refresh rate detection.
 - Velqi Store filters packages by architecture and shows versions, dependencies, download sizes and installed status. The launcher and Store now have a Games category.
 - Solitaire, Minesweeper, Sudoku and Nibbles (Snake) come preinstalled.
 
-[Changelog](docs/releases/0.2.1.md) · [Known issues](docs/releases/0.2.1-known-issues.md) · [VM test results](https://github.com/thsnek/velqios/actions/runs/51916567109)
+[Changelog](docs/releases/0.2.1.md) · [Known issues](docs/releases/0.2.1-known-issues.md) · [VM test results](https://github.com/thsnek/velqios/actions/runs/51922167036)
 
 <details>
 <summary><strong>See light mode and wallpaper settings</strong></summary>
@@ -94,7 +94,7 @@ Select **Install Velqi OS**, choose the blank disk, review the configuration and
 ./scripts/run-qemu.sh --qcow2 blank.qcow2
 ```
 
-Both architectures passed graphical installation, independent BIOS boot, restart, preference persistence and shutdown in QEMU. The x86 restart check passed on retry. Both prebuilt disks reached setup under OVMF UEFI. Full-image tests ran offline. Online upgrades, completing setup and physical hardware compatibility still need testing.
+Both architectures passed graphical installation, independent BIOS boot, restart, preference persistence and shutdown in QEMU. The x86_64 keyboard test for Try passed on retry. Earlier builds showed intermittent restart failures. Both prebuilt disks reached setup under OVMF UEFI. Full-image tests ran offline. Online upgrades, completing setup and physical hardware compatibility still need testing.
 
 ## Editions and architecture roadmap
 
