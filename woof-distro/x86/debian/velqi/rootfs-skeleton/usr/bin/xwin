@@ -31,8 +31,16 @@ EndSection
 
 Section "Device"
     Identifier "Velqi UEFI Framebuffer"
+    # The firmware framebuffer is a platform device, not the PCI VGA
+    # adapter. Avoid claiming the PCI screen before fbdev opens fb0.
+    BusID "platform:efi-framebuffer.0"
     Driver "fbdev"
     Option "fbdev" "/dev/fb0"
+EndSection
+
+Section "Screen"
+    Identifier "Velqi EFI Screen"
+    Device "Velqi UEFI Framebuffer"
 EndSection
 EOF
 else
