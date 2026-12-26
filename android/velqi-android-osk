@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# velqi-android-osk — On-screen keyboard integration helper for Termux:X11
+# Note: Termux:X11 natively provides the Android IME keyboard via its top/swipe toolbar
+# or the Termux:X11 intent action when running on Android. This script triggers the best
+# supported mechanism without fabricating unsupported X11/Android APIs.
+set -euo pipefail
+
+CMD="${1:-toggle}"
+
+# 1. If running on Android with 'am' accessible (native Termux), toggle Termux:X11 soft keyboard
+if command -v am >/dev/null 2>&1 && [ -d /data/data/com.termux ]; then
+    case "$CMD" in
+        toggle|show|hide)
+            am broadcast --user 0 -a com.termux.x11.ACTION_TOGGLE_SOFT_KEYBOARD >/dev/null 2>&1 && exit 0 || true
+            ;;
+    esac
+fi
+
+# 2. Optional X11 virtual keyboard fallback if user installed onboard / matchbox-keyboard
+if command -v onboard >/dev/null 2>&1; then
+    if pgrep -x onboard >/dev/null 2>&1; then
+        [ "$CMD" = "show" ] || pkill -x onboard 2>/dev/null || true
+    else
+        [ "$CMD" = "hide" ] || onboard >/dev/null 2>&1 &
+    fi
+    exit 0
+fi
+
+if command -v matchbox-keyboard >/dev/null 2>&1; then
+    if pgrep -x matchbox-keyboard >/dev/null 2>&1; then
+        [ "$CMD" = "show" ] || pkill -x matchbox-keyboard 2>/dev/null || true
+    else
+        [ "$CMD" = "hide" ] || matchbox-keyboard >/dev/null 2>&1 &
+    fi
+    exit 0
+fi
+
+# 3. Honest user notification explaining Termux:X11 native keyboard gesture
+if command -v velqi-notify >/dev/null 2>&1; then
+    velqi-notify --app "Velqi Keyboard" --icon "keyboard" \
+        "Android Virtual Keyboard" \
+        "Use the Termux:X11 top toolbar keyboard button or swipe up from the bottom edge to show/hide Android's IME keyboard." \
+        2>/dev/null || true
+fi
+exit 0

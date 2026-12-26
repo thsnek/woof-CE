@@ -1,5 +1,6 @@
 #include "VelqiIcon.h"
 #include "VelqiPerformance.h"
+#include "VelqiPlatform.h"
 #include "VelqiTheme.h"
 #include "VelqiWidgets.h"
 #include "VelqiWindow.h"
@@ -252,6 +253,7 @@ private:
         m_table->setAlternatingRowColors(true);
         m_table->verticalHeader()->setVisible(false);
         m_table->setShowGrid(false);
+        Velqi::Platform::installTouchScroll(m_table);
         sl->addWidget(m_table);
         l->addWidget(sheet, 1);
         return w;
@@ -264,6 +266,7 @@ private:
     }
 
     void sampleAll() {
+        const bool android = Velqi::Platform::instance().isAndroid();
         QFile sf(QStringLiteral("/proc/stat"));
         if (sf.open(QIODevice::ReadOnly)) {
             QString first = QString::fromUtf8(sf.readLine());
@@ -279,8 +282,12 @@ private:
                     cpuPct = 100.0 * double((tot - m_prevCpuTot) - (idl - m_prevCpuIdle)) / double(tot - m_prevCpuTot);
                 m_prevCpuTot = tot; m_prevCpuIdle = idl;
                 m_cpuGraph->push(cpuPct, QStringLiteral("%1%").arg(cpuPct, 0, 'f', 1),
-                                 QStringLiteral("System and user load"));
+                                 android ? QStringLiteral("Android host CPU load (accessible)")
+                                         : QStringLiteral("System and user load"));
             }
+        } else if (android) {
+            m_cpuGraph->push(0.0, QStringLiteral("N/A"),
+                             QStringLiteral("Global /proc/stat restricted by Android SELinux"));
         }
 
         QFile mf(QStringLiteral("/proc/meminfo"));
@@ -298,16 +305,21 @@ private:
                 quint64 usedKb = (totalKb > availKb) ? (totalKb - availKb) : 0;
                 double pct = 100.0 * double(usedKb) / double(totalKb);
                 m_memGraph->push(pct, QStringLiteral("%1%").arg(pct, 0, 'f', 0),
-                                 QStringLiteral("%1 MB of %2 MB used").arg(usedKb / 1024).arg(totalKb / 1024));
+                                 QStringLiteral("%1 %2 MB of %3 MB used")
+                                     .arg(android ? QStringLiteral("Host RAM:") : QString(),
+                                          QString::number(usedKb / 1024),
+                                          QString::number(totalKb / 1024)).trimmed());
             }
         }
 
         if (m_diskTick % 5 == 0) {
-            QStorageInfo st(QStringLiteral("/"));
+            QStorageInfo st(android ? QDir::homePath() : QStringLiteral("/"));
             double freeGb = st.bytesAvailable() / (1024.0 * 1024.0 * 1024.0);
             double totGb  = st.bytesTotal() / (1024.0 * 1024.0 * 1024.0);
             m_diskBig->setText(QStringLiteral("%1 GB free").arg(freeGb, 0, 'f', 1));
-            m_diskSub->setText(QStringLiteral("%1 GB used of %2 GB total").arg(totGb - freeGb, 0, 'f', 1).arg(totGb, 0, 'f', 1));
+            m_diskSub->setText(QStringLiteral("%1%2 GB used of %3 GB total")
+                .arg(android ? QStringLiteral("Velqi Home · ") : QString())
+                .arg(totGb - freeGb, 0, 'f', 1).arg(totGb, 0, 'f', 1));
         }
         ++m_diskTick;
 
@@ -330,6 +342,9 @@ private:
                 m_netBig->setText(QStringLiteral("↓ %1 KB/s   ↑ %2 KB/s").arg(rxKb, 0, 'f', 1).arg(txKb, 0, 'f', 1));
             }
             m_prevRx = rx; m_prevTx = tx;
+        } else if (android) {
+            m_netBig->setText(QStringLiteral("Managed by Android"));
+            m_netSub->setText(QStringLiteral("Per-interface /proc/net/dev restricted on Android"));
         }
 
         // Only scan /proc/<pid>/status when the Processes tab is visible!

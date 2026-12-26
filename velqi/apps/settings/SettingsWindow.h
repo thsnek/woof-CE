@@ -32,6 +32,9 @@ public:
     explicit SettingsWindow(const QString &initialPage = QString());
     void openPage(const QString &id);
 
+protected:
+    void onResponsiveChanged(bool compact) override;
+
 private:
     struct PageDef {
         QString id;
@@ -70,9 +73,20 @@ private:
     QWidget *buildUpdatesRecoveryPage();
     QWidget *buildAboutPage();
 
+    // Android-specific page builders
+    QWidget *buildAndroidInputModePage();
+    QWidget *buildAndroidDisplayPage();
+    QWidget *buildAndroidAudioPage();
+    QWidget *buildAndroidStoragePage();
+    QWidget *buildAndroidSessionPage();
+    QWidget *buildAndroidUpdatesPage();
+
     QList<PageDef> m_pages;
     QMap<QString, int> m_pageIndex;
     QStackedWidget *m_stack = nullptr;
+    QWidget *m_navHost = nullptr;
+    QWidget *m_navDiv = nullptr;
+    Velqi::IconButton *m_menuBtn = nullptr;
     QVBoxLayout *m_navLayout = nullptr;
     Velqi::SearchBar *m_navSearch = nullptr;
 };

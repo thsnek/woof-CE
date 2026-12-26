@@ -1,3 +1,4 @@
+#include "VelqiPlatform.h"
 #include "VelqiTheme.h"
 #include "VelqiWidgets.h"
 #include "VelqiWindow.h"
@@ -100,6 +101,14 @@ private:
             ::setenv("TERM", "xterm-256color", 1);
             ::setenv("COLORTERM", "truecolor", 1);
             const char *shell = ::getenv("SHELL");
+            if (!shell || ::access(shell, X_OK) != 0) {
+                const char *pfx = ::getenv("PREFIX");
+                static char termuxBash[512];
+                if (pfx && *pfx) {
+                    snprintf(termuxBash, sizeof(termuxBash), "%s/bin/bash", pfx);
+                    if (::access(termuxBash, X_OK) == 0) shell = termuxBash;
+                }
+            }
             if (!shell || ::access(shell, X_OK) != 0)
                 shell = (::access("/bin/bash", X_OK) == 0) ? "/bin/bash" : "/bin/sh";
             ::execl(shell, shell, "-i", static_cast<char *>(nullptr));
@@ -226,8 +235,36 @@ public:
 
         auto *lay = new QVBoxLayout(contentWidget());
         lay->setContentsMargins(0, 0, 0, 0);
+        lay->setSpacing(0);
         m_stack = new QStackedWidget(contentWidget());
         lay->addWidget(m_stack, 1);
+
+        // Touch-mode extra key bar (Esc, Tab, Ctrl+C, Ctrl+D, Arrows) for Android/touchscreen use
+        m_touchBar = new Velqi::Surface(Velqi::Surface::Low, 0, contentWidget());
+        auto *tbl = new QHBoxLayout(m_touchBar);
+        tbl->setContentsMargins(8, 4, 8, 4);
+        tbl->setSpacing(6);
+        const QList<QPair<QString, QByteArray>> keys = {
+            {QStringLiteral("Esc"), "\x1b"}, {QStringLiteral("Tab"), "\t"},
+            {QStringLiteral("Ctrl+C"), "\x03"}, {QStringLiteral("Ctrl+D"), "\x04"},
+            {QStringLiteral("←"), "\x1b[D"}, {QStringLiteral("↑"), "\x1b[A"},
+            {QStringLiteral("↓"), "\x1b[B"}, {QStringLiteral("→"), "\x1b[C"}
+        };
+        for (const auto &kv : keys) {
+            auto *kb = new Velqi::Button(kv.first, Velqi::Button::Tonal, m_touchBar);
+            kb->setFocusPolicy(Qt::NoFocus);
+            const QByteArray seq = kv.second;
+            connect(kb, &QAbstractButton::clicked, this, [this, seq]() {
+                if (auto *p = currentPane()) { p->writeBytes(seq); p->setFocus(); }
+            });
+            tbl->addWidget(kb);
+        }
+        tbl->addStretch(1);
+        m_touchBar->setVisible(Velqi::Platform::instance().isTouchMode());
+        connect(&Velqi::Platform::instance(), &Velqi::Platform::inputModeChanged, this, [this](Velqi::InputMode m) {
+            m_touchBar->setVisible(m == Velqi::InputMode::Touch);
+        });
+        lay->addWidget(m_touchBar);
 
         addTab(workDir);
     }
@@ -274,6 +311,7 @@ private:
     QString m_workDir;
     QHBoxLayout *m_tabsLay = nullptr;
     QStackedWidget *m_stack = nullptr;
+    Velqi::Surface *m_touchBar = nullptr;
     QList<Velqi::Button *> m_tabBtns;
     int m_tabCounter = 0;
 };

@@ -1,5 +1,6 @@
 #include "VelqiIcon.h"
 #include "VelqiPerformance.h"
+#include "VelqiPlatform.h"
 #include "VelqiTheme.h"
 
 #include <QCache>
@@ -50,7 +51,9 @@ QString Icon::iconPath(const QString &name) {
         return it.value();
 
     const QString file = name.endsWith(QStringLiteral(".svg")) ? name : (name + QStringLiteral(".svg"));
-    QString resolved = QStringLiteral("/usr/share/velqi/icons/") + file;
+    QString resolved = Platform::instance().shareDir() + QStringLiteral("/icons/") + file;
+    if (!QFile::exists(resolved))
+        resolved = QStringLiteral("/usr/share/velqi/icons/") + file;
     if (!QFile::exists(resolved)) {
 #ifdef VELQI_ASSET_FALLBACK
         const QString dev = QStringLiteral(VELQI_ASSET_FALLBACK) + QStringLiteral("/icons/") + file;

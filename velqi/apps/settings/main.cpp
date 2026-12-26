@@ -1,4 +1,5 @@
 #include "SettingsWindow.h"
+#include "VelqiPlatform.h"
 
 #include <QApplication>
 #include <QFile>
@@ -53,10 +54,11 @@ QWidget *makeScrollPage(QWidget *parent, QVBoxLayout **outLayout) {
     sc->setWidgetResizable(true);
     sc->setFrameShape(QFrame::NoFrame);
     sc->viewport()->setStyleSheet(QStringLiteral("background: transparent;"));
+    Velqi::Platform::installTouchScroll(sc);
     auto *host = new QWidget(sc);
     host->setStyleSheet(QStringLiteral("background: transparent;"));
     auto *lay = new QVBoxLayout(host);
-    lay->setContentsMargins(24, 18, 24, 24);
+    lay->setContentsMargins(20, 16, 20, 22);
     lay->setSpacing(10);
     lay->setAlignment(Qt::AlignTop);
     sc->setWidget(host);
@@ -88,26 +90,33 @@ QWidget *makePageTitle(const QString &title, const QString &subtitle, QWidget *p
 
 SettingsWindow::SettingsWindow(const QString &initialPage)
     : Velqi::Window(QStringLiteral("Settings"), QStringLiteral("settings"), QSize(960, 640)) {
+    m_menuBtn = new Velqi::IconButton(QStringLiteral("list"), 32, 16, Velqi::IconButton::Standard, this);
+    m_menuBtn->setToolTip(QStringLiteral("Toggle categories"));
+    m_menuBtn->hide();
+    headerExtraLayout()->addWidget(m_menuBtn);
+    headerExtraLayout()->addStretch(1);
+
     auto *root = new QHBoxLayout(contentWidget());
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
 
-    // Searchable left navigation rail
-    auto *navHost = new QWidget(contentWidget());
-    navHost->setFixedWidth(220);
-    auto *navOuter = new QVBoxLayout(navHost);
+    // Searchable left navigation rail (collapses cleanly on portrait phones)
+    m_navHost = new QWidget(contentWidget());
+    m_navHost->setFixedWidth(220);
+    auto *navOuter = new QVBoxLayout(m_navHost);
     navOuter->setContentsMargins(10, 10, 10, 10);
     navOuter->setSpacing(8);
 
-    m_navSearch = new Velqi::SearchBar(QStringLiteral("Filter settings"), navHost);
+    m_navSearch = new Velqi::SearchBar(QStringLiteral("Filter settings"), m_navHost);
     connect(m_navSearch, &Velqi::SearchBar::textChanged, this, &SettingsWindow::filterNav);
     navOuter->addWidget(m_navSearch);
 
-    auto *navScroll = new QScrollArea(navHost);
+    auto *navScroll = new QScrollArea(m_navHost);
     navScroll->setWidgetResizable(true);
     navScroll->setFrameShape(QFrame::NoFrame);
     navScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     navScroll->viewport()->setStyleSheet(QStringLiteral("background: transparent;"));
+    Velqi::Platform::installTouchScroll(navScroll);
     auto *navList = new QWidget(navScroll);
     navList->setStyleSheet(QStringLiteral("background: transparent;"));
     m_navLayout = new QVBoxLayout(navList);
@@ -119,42 +128,85 @@ SettingsWindow::SettingsWindow(const QString &initialPage)
 
     auto *div = new QFrame(contentWidget());
     div->setFixedWidth(1);
+    m_navDiv = div;
 
     m_stack = new QStackedWidget(contentWidget());
 
-    root->addWidget(navHost);
-    root->addWidget(div);
+    root->addWidget(m_navHost);
+    root->addWidget(m_navDiv);
     root->addWidget(m_stack, 1);
 
-    auto paintChrome = [navHost, div]() {
+    connect(m_menuBtn, &QAbstractButton::clicked, this, [this]() {
+        const bool showNav = !m_navHost->isVisible();
+        m_navHost->setVisible(showNav);
+        m_navDiv->setVisible(showNav);
+        if (isCompactLayout())
+            m_stack->setVisible(!showNav);
+    });
+
+    auto paintChrome = [this]() {
         const auto &p = Velqi::Theme::instance().palette();
-        navHost->setStyleSheet(QStringLiteral("background: %1;").arg(p.surfaceContainerLow.name()));
-        div->setStyleSheet(QStringLiteral("background: %1;").arg(p.outlineVariant.name()));
+        m_navHost->setStyleSheet(QStringLiteral("background: %1;").arg(p.surfaceContainerLow.name()));
+        m_navDiv->setStyleSheet(QStringLiteral("background: %1;").arg(p.outlineVariant.name()));
     };
     connect(&Velqi::Theme::instance(), &Velqi::Theme::changed, this, paintChrome);
     paintChrome();
 
-    // All 18 functional Settings categories (lazy-built on first visit for instant startup)
-    addCategory(QStringLiteral("appearance"),    QStringLiteral("palette"),       QStringLiteral("Appearance"),         QStringLiteral("theme dark light wallpaper accent font icon animation"), [this]() { return buildAppearancePage(); });
-    addCategory(QStringLiteral("desktop"),       QStringLiteral("desktop"),       QStringLiteral("Desktop"),            QStringLiteral("shelf taskbar top bottom pinned workspaces"), [this]() { return buildDesktopPage(); });
-    addCategory(QStringLiteral("display"),       QStringLiteral("display"),       QStringLiteral("Display"),            QStringLiteral("monitor resolution refresh rate orientation scale xrandr"), [this]() { return buildDisplayPage(); });
-    addCategory(QStringLiteral("sound"),         QStringLiteral("volume"),        QStringLiteral("Sound"),              QStringLiteral("audio volume speaker microphone balance alsa output input"), [this]() { return buildSoundPage(); });
-    addCategory(QStringLiteral("network"),       QStringLiteral("network"),       QStringLiteral("Network"),            QStringLiteral("wifi ethernet ip dhcp static dns proxy vpn diagnostics"), [this]() { return buildNetworkPage(); });
-    addCategory(QStringLiteral("bluetooth"),     QStringLiteral("bluetooth"),     QStringLiteral("Bluetooth"),          QStringLiteral("pair wireless controller headset bluetoothctl"), [this]() { return buildBluetoothPage(); });
-    addCategory(QStringLiteral("power"),         QStringLiteral("battery"),       QStringLiteral("Power & Performance"),QStringLiteral("battery sleep suspend timeout profile zram ultra lite balanced"), [this]() { return buildPowerPage(); });
-    addCategory(QStringLiteral("storage"),       QStringLiteral("drive"),         QStringLiteral("Storage"),            QStringLiteral("disks partitions mount unmount removable usb"), [this]() { return buildStoragePage(); });
-    addCategory(QStringLiteral("apps"),          QStringLiteral("apps"),          QStringLiteral("Applications"),       QStringLiteral("installed default browser file manager startup autostart"), [this]() { return buildApplicationsPage(); });
-    addCategory(QStringLiteral("input"),         QStringLiteral("keyboard"),      QStringLiteral("Keyboard & Mouse"),   QStringLiteral("layout repeat rate shortcuts touchpad sensitivity pointer"), [this]() { return buildInputPage(); });
-    addCategory(QStringLiteral("accessibility"), QStringLiteral("accessibility"), QStringLiteral("Accessibility"),      QStringLiteral("text scale high contrast reduced motion cursor"), [this]() { return buildAccessibilityPage(); });
-    addCategory(QStringLiteral("users"),         QStringLiteral("user"),          QStringLiteral("Users"),              QStringLiteral("account password admin sudo session"), [this]() { return buildUsersPage(); });
-    addCategory(QStringLiteral("security"),      QStringLiteral("shield"),        QStringLiteral("Security"),           QStringLiteral("firewall iptables ports lock authentication signature"), [this]() { return buildSecurityPage(); });
-    addCategory(QStringLiteral("datetime"),      QStringLiteral("calendar"),      QStringLiteral("Date & Time"),        QStringLiteral("timezone clock 12h 24h ntp sync"), [this]() { return buildDateTimePage(); });
-    addCategory(QStringLiteral("locale"),        QStringLiteral("globe"),         QStringLiteral("Language & Region"),  QStringLiteral("locale language regional format utf8"), [this]() { return buildLocalePage(); });
-    addCategory(QStringLiteral("hardware"),      QStringLiteral("wrench"),        QStringLiteral("Hardware & Drivers"), QStringLiteral("pci usb kernel modules gpu audio sensors printers firmware"), [this]() { return buildHardwarePage(); });
-    addCategory(QStringLiteral("updates"),       QStringLiteral("updates"),       QStringLiteral("Updates & Recovery"), QStringLiteral("channel rollback slot a b diagnostics reset installer"), [this]() { return buildUpdatesRecoveryPage(); });
-    addCategory(QStringLiteral("about"),         QStringLiteral("info"),          QStringLiteral("About"),              QStringLiteral("version kernel cpu ram gpu motherboard bios uefi uptime copy"), [this]() { return buildAboutPage(); });
+    if (Velqi::Platform::instance().isAndroid()) {
+        // Android / Termux:X11 Settings — zero fake PC hardware/kernel toggles!
+        addCategory(QStringLiteral("input-mode"),    QStringLiteral("accessibility"), QStringLiteral("Touch & Mouse"),      QStringLiteral("touch mouse input mode keyboard osk clipboard external"), [this]() { return buildAndroidInputModePage(); });
+        addCategory(QStringLiteral("display"),       QStringLiteral("display"),       QStringLiteral("Display & Scaling"),  QStringLiteral("resolution scaling orientation portrait landscape termux x11"), [this]() { return buildAndroidDisplayPage(); });
+        addCategory(QStringLiteral("appearance"),    QStringLiteral("palette"),       QStringLiteral("Appearance"),         QStringLiteral("theme dark light wallpaper accent font icon animation"), [this]() { return buildAppearancePage(); });
+        addCategory(QStringLiteral("desktop"),       QStringLiteral("desktop"),       QStringLiteral("Desktop & Taskbar"),  QStringLiteral("shelf taskbar top bottom pinned workspaces"), [this]() { return buildDesktopPage(); });
+        addCategory(QStringLiteral("sound"),         QStringLiteral("volume"),        QStringLiteral("Audio"),              QStringLiteral("pulseaudio volume mute speaker bluetooth test sound mic"), [this]() { return buildAndroidAudioPage(); });
+        addCategory(QStringLiteral("storage"),       QStringLiteral("drive"),         QStringLiteral("Android Storage"),    QStringLiteral("shared storage downloads documents pictures sd card scoped"), [this]() { return buildAndroidStoragePage(); });
+        addCategory(QStringLiteral("input"),         QStringLiteral("keyboard"),      QStringLiteral("Keyboard & Shortcuts"),QStringLiteral("layout repeat rate shortcuts pointer"), [this]() { return buildInputPage(); });
+        addCategory(QStringLiteral("apps"),          QStringLiteral("apps"),          QStringLiteral("Applications"),       QStringLiteral("installed default browser file manager startup autostart"), [this]() { return buildApplicationsPage(); });
+        addCategory(QStringLiteral("power"),         QStringLiteral("battery"),       QStringLiteral("Performance & Battery"),QStringLiteral("battery optimization reduced motion low resource profile"), [this]() { return buildPowerPage(); });
+        addCategory(QStringLiteral("accessibility"), QStringLiteral("accessibility"), QStringLiteral("Accessibility"),      QStringLiteral("text scale high contrast reduced motion"), [this]() { return buildAccessibilityPage(); });
+        addCategory(QStringLiteral("session"),       QStringLiteral("power"),         QStringLiteral("Session & Android"),  QStringLiteral("lock pin restart desktop stop session android managed"), [this]() { return buildAndroidSessionPage(); });
+        addCategory(QStringLiteral("locale"),        QStringLiteral("globe"),         QStringLiteral("Language & Region"),  QStringLiteral("locale language regional format utf8"), [this]() { return buildLocalePage(); });
+        addCategory(QStringLiteral("updates"),       QStringLiteral("updates"),       QStringLiteral("Updates & Repair"),   QStringLiteral("userspace update snapshot rollback repair backup"), [this]() { return buildAndroidUpdatesPage(); });
+        addCategory(QStringLiteral("about"),         QStringLiteral("info"),          QStringLiteral("About"),              QStringLiteral("version android arm64 cpu ram storage kernel renderer termux copy"), [this]() { return buildAboutPage(); });
+    } else {
+        // PC Velqi OS 18 functional Settings categories (lazy-built on first visit)
+        addCategory(QStringLiteral("appearance"),    QStringLiteral("palette"),       QStringLiteral("Appearance"),         QStringLiteral("theme dark light wallpaper accent font icon animation"), [this]() { return buildAppearancePage(); });
+        addCategory(QStringLiteral("desktop"),       QStringLiteral("desktop"),       QStringLiteral("Desktop"),            QStringLiteral("shelf taskbar top bottom pinned workspaces"), [this]() { return buildDesktopPage(); });
+        addCategory(QStringLiteral("display"),       QStringLiteral("display"),       QStringLiteral("Display"),            QStringLiteral("monitor resolution refresh rate orientation scale xrandr"), [this]() { return buildDisplayPage(); });
+        addCategory(QStringLiteral("sound"),         QStringLiteral("volume"),        QStringLiteral("Sound"),              QStringLiteral("audio volume speaker microphone balance alsa output input"), [this]() { return buildSoundPage(); });
+        addCategory(QStringLiteral("network"),       QStringLiteral("network"),       QStringLiteral("Network"),            QStringLiteral("wifi ethernet ip dhcp static dns proxy vpn diagnostics"), [this]() { return buildNetworkPage(); });
+        addCategory(QStringLiteral("bluetooth"),     QStringLiteral("bluetooth"),     QStringLiteral("Bluetooth"),          QStringLiteral("pair wireless controller headset bluetoothctl"), [this]() { return buildBluetoothPage(); });
+        addCategory(QStringLiteral("power"),         QStringLiteral("battery"),       QStringLiteral("Power & Performance"),QStringLiteral("battery sleep suspend timeout profile zram ultra lite balanced"), [this]() { return buildPowerPage(); });
+        addCategory(QStringLiteral("storage"),       QStringLiteral("drive"),         QStringLiteral("Storage"),            QStringLiteral("disks partitions mount unmount removable usb"), [this]() { return buildStoragePage(); });
+        addCategory(QStringLiteral("apps"),          QStringLiteral("apps"),          QStringLiteral("Applications"),       QStringLiteral("installed default browser file manager startup autostart"), [this]() { return buildApplicationsPage(); });
+        addCategory(QStringLiteral("input"),         QStringLiteral("keyboard"),      QStringLiteral("Keyboard & Mouse"),   QStringLiteral("layout repeat rate shortcuts touchpad sensitivity pointer"), [this]() { return buildInputPage(); });
+        addCategory(QStringLiteral("accessibility"), QStringLiteral("accessibility"), QStringLiteral("Accessibility"),      QStringLiteral("text scale high contrast reduced motion cursor"), [this]() { return buildAccessibilityPage(); });
+        addCategory(QStringLiteral("users"),         QStringLiteral("user"),          QStringLiteral("Users"),              QStringLiteral("account password admin sudo session"), [this]() { return buildUsersPage(); });
+        addCategory(QStringLiteral("security"),      QStringLiteral("shield"),        QStringLiteral("Security"),           QStringLiteral("firewall iptables ports lock authentication signature"), [this]() { return buildSecurityPage(); });
+        addCategory(QStringLiteral("datetime"),      QStringLiteral("calendar"),      QStringLiteral("Date & Time"),        QStringLiteral("timezone clock 12h 24h ntp sync"), [this]() { return buildDateTimePage(); });
+        addCategory(QStringLiteral("locale"),        QStringLiteral("globe"),         QStringLiteral("Language & Region"),  QStringLiteral("locale language regional format utf8"), [this]() { return buildLocalePage(); });
+        addCategory(QStringLiteral("hardware"),      QStringLiteral("wrench"),        QStringLiteral("Hardware & Drivers"), QStringLiteral("pci usb kernel modules gpu audio sensors printers firmware"), [this]() { return buildHardwarePage(); });
+        addCategory(QStringLiteral("updates"),       QStringLiteral("updates"),       QStringLiteral("Updates & Recovery"), QStringLiteral("channel rollback slot a b diagnostics reset installer"), [this]() { return buildUpdatesRecoveryPage(); });
+        addCategory(QStringLiteral("about"),         QStringLiteral("info"),          QStringLiteral("About"),              QStringLiteral("version kernel cpu ram gpu motherboard bios uefi uptime copy"), [this]() { return buildAboutPage(); });
+    }
 
-    openPage(initialPage.isEmpty() ? QStringLiteral("appearance") : initialPage);
+    const QString defPage = Velqi::Platform::instance().isAndroid() ? QStringLiteral("input-mode") : QStringLiteral("appearance");
+    openPage(initialPage.isEmpty() ? defPage : initialPage);
+}
+
+void SettingsWindow::onResponsiveChanged(bool compact) {
+    m_menuBtn->setVisible(compact);
+    if (compact) {
+        m_navHost->setFixedWidth(qMax(240, width() - 12));
+        m_navHost->hide();
+        m_navDiv->hide();
+        m_stack->show();
+    } else {
+        m_navHost->setFixedWidth(220);
+        m_navHost->show();
+        m_navDiv->show();
+        m_stack->show();
+    }
 }
 
 void SettingsWindow::addCategory(const QString &id, const QString &icon, const QString &label,
@@ -193,6 +245,11 @@ void SettingsWindow::openPage(const QString &id) {
     m_stack->setCurrentIndex(idx);
     for (int i = 0; i < m_pages.size(); ++i)
         m_pages[i].nav->setSelected(i == idx);
+    if (isCompactLayout()) {
+        m_navHost->hide();
+        m_navDiv->hide();
+        m_stack->show();
+    }
 }
 
 void SettingsWindow::filterNav(const QString &query) {

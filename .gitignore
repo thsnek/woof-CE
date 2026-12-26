@@ -1,6 +1,7 @@
 woof.conf
 out/
 build-velqi/
+build-velqi-*/
 local-repositories/
 petbuild-sources/
 petbuild-cache/

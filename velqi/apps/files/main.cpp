@@ -1,4 +1,5 @@
 #include "VelqiIcon.h"
+#include "VelqiPlatform.h"
 #include "VelqiTheme.h"
 #include "VelqiWidgets.h"
 #include "VelqiWindow.h"
@@ -68,6 +69,9 @@ class FilesWindow : public Velqi::Window {
 public:
     explicit FilesWindow(const QString &startDir)
         : Velqi::Window(QStringLiteral("Files"), QStringLiteral("files"), QSize(900, 580)) {
+        m_sidebarBtn = new Velqi::IconButton(QStringLiteral("list"), 30, 16, Velqi::IconButton::Standard, this);
+        m_sidebarBtn->setToolTip(QStringLiteral("Toggle sidebar"));
+        m_sidebarBtn->hide();
         auto *backBtn = new Velqi::IconButton(QStringLiteral("chevron-left"), 30, 17, Velqi::IconButton::Standard, this);
         auto *fwdBtn  = new Velqi::IconButton(QStringLiteral("chevron-right"), 30, 17, Velqi::IconButton::Standard, this);
         backBtn->setToolTip(QStringLiteral("Back"));
@@ -76,7 +80,7 @@ public:
         connect(fwdBtn, &QAbstractButton::clicked, this, &FilesWindow::goForward);
 
         m_search = new Velqi::SearchBar(QStringLiteral("Search files..."), this);
-        m_search->setFixedWidth(210);
+        m_search->setFixedWidth(180);
         m_search->setFixedHeight(32);
         connect(m_search, &Velqi::SearchBar::textChanged, this, &FilesWindow::refreshList);
 
@@ -89,6 +93,7 @@ public:
         newDirBtn->setMinimumHeight(30);
         connect(newDirBtn, &QAbstractButton::clicked, this, &FilesWindow::createFolder);
 
+        headerExtraLayout()->addWidget(m_sidebarBtn);
         headerExtraLayout()->addWidget(backBtn);
         headerExtraLayout()->addWidget(fwdBtn);
         headerExtraLayout()->addStretch(1);
@@ -100,21 +105,47 @@ public:
         root->setContentsMargins(0, 0, 0, 0);
         root->setSpacing(0);
 
-        auto *navHost = new Velqi::Surface(Velqi::Surface::Low, 0, contentWidget());
-        navHost->setFixedWidth(202);
-        auto *navLay = new QVBoxLayout(navHost);
+        m_navHost = new Velqi::Surface(Velqi::Surface::Low, 0, contentWidget());
+        m_navHost->setFixedWidth(210);
+        auto *navLay = new QVBoxLayout(m_navHost);
         navLay->setContentsMargins(10, 10, 10, 10);
         navLay->setSpacing(2);
 
         const QString home = QDir::homePath();
-        addPlace(navLay, QStringLiteral("home"),     QStringLiteral("My Files"),  home);
-        addPlace(navLay, QStringLiteral("folder"),   QStringLiteral("Documents"), home + QStringLiteral("/Documents"));
-        addPlace(navLay, QStringLiteral("download"), QStringLiteral("Downloads"), home + QStringLiteral("/Downloads"));
-        addPlace(navLay, QStringLiteral("gallery"),  QStringLiteral("Pictures"),  home + QStringLiteral("/Pictures"));
-        addPlace(navLay, QStringLiteral("notes"),    QStringLiteral("Notes"),     home + QStringLiteral("/Notes"));
+        addPlace(navLay, QStringLiteral("home"),     QStringLiteral("Velqi Home"), home);
+        addPlace(navLay, QStringLiteral("folder"),   QStringLiteral("Documents"),  home + QStringLiteral("/Documents"));
+        addPlace(navLay, QStringLiteral("download"), QStringLiteral("Downloads"),  home + QStringLiteral("/Downloads"));
+        addPlace(navLay, QStringLiteral("gallery"),  QStringLiteral("Pictures"),   home + QStringLiteral("/Pictures"));
+        addPlace(navLay, QStringLiteral("notes"),    QStringLiteral("Notes"),      home + QStringLiteral("/Notes"));
 
-        navLay->addSpacing(12);
-        auto *volLbl = new QLabel(QStringLiteral("LOCATIONS"), navHost);
+        auto &plat = Velqi::Platform::instance();
+        if (plat.isAndroid()) {
+            navLay->addSpacing(10);
+            auto *andLbl = new QLabel(QStringLiteral("ANDROID STORAGE"), m_navHost);
+            andLbl->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::LabelMedium));
+            andLbl->setObjectName(QStringLiteral("filesSec"));
+            andLbl->setContentsMargins(10, 0, 0, 3);
+            navLay->addWidget(andLbl);
+
+            const auto folders = plat.androidStorageFolders();
+            bool anyOk = false;
+            for (const auto &sf : folders) {
+                if (!sf.available) continue;
+                anyOk = true;
+                addPlace(navLay, sf.icon, sf.label, sf.path);
+            }
+            if (!anyOk) {
+                auto *permBtn = new Velqi::Button(QStringLiteral("Grant Storage Access"), Velqi::Button::Tonal, m_navHost);
+                permBtn->setToolTip(QStringLiteral("Run termux-setup-storage to link Android shared storage"));
+                connect(permBtn, &QAbstractButton::clicked, this, []() {
+                    Velqi::Platform::instance().requestAndroidStorageSetup();
+                });
+                navLay->addWidget(permBtn);
+            }
+        }
+
+        navLay->addSpacing(10);
+        auto *volLbl = new QLabel(QStringLiteral("LOCATIONS"), m_navHost);
         volLbl->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::LabelMedium));
         volLbl->setObjectName(QStringLiteral("filesSec"));
         volLbl->setContentsMargins(10, 0, 0, 3);
@@ -131,13 +162,19 @@ public:
         }
 
         navLay->addStretch(1);
-        navLay->addWidget(new StorageMeter(navHost));
-        root->addWidget(navHost);
+        navLay->addWidget(new StorageMeter(m_navHost));
+        root->addWidget(m_navHost);
 
-        auto *div = new QWidget(contentWidget());
-        div->setObjectName(QStringLiteral("filesDiv"));
-        div->setFixedWidth(1);
-        root->addWidget(div);
+        m_navDiv = new QWidget(contentWidget());
+        m_navDiv->setObjectName(QStringLiteral("filesDiv"));
+        m_navDiv->setFixedWidth(1);
+        root->addWidget(m_navDiv);
+
+        connect(m_sidebarBtn, &QAbstractButton::clicked, this, [this]() {
+            const bool vis = !m_navHost->isVisible();
+            m_navHost->setVisible(vis);
+            m_navDiv->setVisible(vis);
+        });
 
         // Right Content Area (direct clean surface, no nested card-in-card!)
         auto *rightWrap = new QWidget(contentWidget());
@@ -395,6 +432,17 @@ private:
                     refreshList();
                 }
             });
+            if (Velqi::Platform::instance().isAndroid() && Velqi::Platform::instance().hasAndroidStorageAccess()) {
+                for (const auto &sf : Velqi::Platform::instance().androidStorageFolders()) {
+                    if (sf.id == QLatin1String("downloads") && sf.available) {
+                        const QString dlDir = sf.path;
+                        menu.addAction(QStringLiteral("Export to Android Downloads"), this, [path, dlDir]() {
+                            QProcess::execute(QStringLiteral("cp"), {QStringLiteral("-a"), path, QDir(dlDir).filePath(QFileInfo(path).fileName())});
+                        });
+                        break;
+                    }
+                }
+            }
             menu.addSeparator();
             menu.addAction(QStringLiteral("Delete"), this, [this, path]() {
                 if (QMessageBox::question(this, QStringLiteral("Delete"), QStringLiteral("Delete \"%1\"?").arg(QFileInfo(path).fileName())) == QMessageBox::Yes) {
@@ -417,6 +465,16 @@ private:
         menu.exec(m_list->viewport()->mapToGlobal(pos));
     }
 
+protected:
+    void onResponsiveChanged(bool compact) override {
+        m_sidebarBtn->setVisible(compact);
+        m_search->setFixedWidth(compact ? 110 : 180);
+        m_navHost->setVisible(!compact);
+        m_navDiv->setVisible(!compact);
+        if (m_list) Velqi::Platform::installTouchScroll(m_list);
+    }
+
+private:
     QString m_currentDir;
     QStringList m_history;
     int m_histIdx = -1;
@@ -424,6 +482,9 @@ private:
     QString m_clipPath;
     bool m_clipCut = false;
 
+    Velqi::IconButton *m_sidebarBtn = nullptr;
+    Velqi::Surface *m_navHost = nullptr;
+    QWidget *m_navDiv = nullptr;
     Velqi::SearchBar *m_search = nullptr;
     Velqi::SegmentedControl *m_viewSeg = nullptr;
     QWidget *m_crumbHost = nullptr;

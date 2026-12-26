@@ -2,8 +2,10 @@
 #include "VelqiIcon.h"
 #include "VelqiIpc.h"
 #include "VelqiPerformance.h"
+#include "VelqiPlatform.h"
 #include "VelqiTheme.h"
 
+#include <QApplication>
 #include <QFile>
 #include <QFontMetrics>
 #include <QKeyEvent>
@@ -11,6 +13,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QProcess>
+#include <QScreen>
 #include <QVBoxLayout>
 #include <cmath>
 
@@ -41,13 +44,18 @@ Button::Button(const QString &text, Style style, QWidget *parent)
     setText(text);
     setCursor(Qt::PointingHandCursor);
     setFont(Theme::instance().font(TypeRole::LabelLarge));
-    setMinimumHeight(34);
+    setMinimumHeight(Platform::instance().buttonMinHeight() + 2);
     setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
 
     m_anim = new QPropertyAnimation(this, "hoverProgress", this);
     m_anim->setDuration(120);
     m_anim->setEasingCurve(QEasingCurve::OutCubic);
     connect(&Theme::instance(), &Theme::changed, this, QOverload<>::of(&QWidget::update));
+    connect(&Platform::instance(), &Platform::inputModeChanged, this, [this](InputMode) {
+        setMinimumHeight(Platform::instance().buttonMinHeight() + 2);
+        updateGeometry();
+        update();
+    });
 }
 
 void Button::setStyleRole(Style style) { m_style = style; update(); }
@@ -60,9 +68,11 @@ void Button::setIconName(const QString &iconName, int iconSize) {
 
 QSize Button::sizeHint() const {
     QFontMetrics fm(font());
-    int w = fm.boundingRect(text()).width() + (m_style == Text ? 20 : 30);
+    const bool touch = Platform::instance().isTouchMode();
+    int w = fm.boundingRect(text()).width() + (m_style == Text ? (touch ? 28 : 20) : (touch ? 38 : 30));
     if (!m_iconName.isEmpty()) w += m_iconSize + (text().isEmpty() ? 0 : 7);
-    return QSize(qMax(m_style == Text ? 46 : 68, w), qMax(34, minimumHeight()));
+    const int minH = Platform::instance().buttonMinHeight() + 2;
+    return QSize(qMax(m_style == Text ? (touch ? 56 : 46) : (touch ? 80 : 68), w), qMax(minH, minimumHeight()));
 }
 
 void Button::enterEvent(QEvent *) {
@@ -169,6 +179,13 @@ IconButton::IconButton(const QString &iconName, int buttonSize, int iconSize, St
 }
 
 void IconButton::setIconName(const QString &name) { m_iconName = name; update(); }
+void IconButton::setButtonSize(int buttonSize, int iconSize) {
+    m_size = buttonSize;
+    m_iconSize = iconSize;
+    setFixedSize(buttonSize, buttonSize);
+    updateGeometry();
+    update();
+}
 void IconButton::setActive(bool active) { m_active = active; update(); }
 void IconButton::enterEvent(QEvent *) { m_hovered = true; update(); }
 void IconButton::leaveEvent(QEvent *) { m_hovered = false; update(); }
@@ -805,16 +822,22 @@ bool PowerMenuDialog::suspendSupported() {
 void PowerMenuDialog::executeAction(Action action) {
     if (action == Lock) {
         Ipc::requestLock();
+    } else if (action == RestartDesktop) {
+        QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"),
+            QStringLiteral("if command -v velqi-android-ctl >/dev/null 2>&1; then velqi-android-ctl restart-desktop; else pkill -x velqi-shell; sleep 0.2; velqi-shell >/dev/null 2>&1 & fi")});
+    } else if (action == StopSession) {
+        QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"),
+            QStringLiteral("if command -v velqi-stop >/dev/null 2>&1; then velqi-stop; elif [ -n \"$VELQI_SESSION_PID\" ]; then pkill -TERM -P \"$VELQI_SESSION_PID\" -x velqi-shell; else pkill -TERM -x velqi-shell; fi")});
     } else if (action == Logout) {
         QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"),
-            QStringLiteral("pkill -TERM -P \"$VELQI_SESSION_PID\" -x velqi-shell")});
-    } else if (action == Suspend) {
+            QStringLiteral("if [ -n \"$VELQI_SESSION_PID\" ]; then pkill -TERM -P \"$VELQI_SESSION_PID\" -x velqi-shell; else pkill -TERM -x velqi-shell; fi")});
+    } else if (action == Suspend && !Platform::instance().isAndroid()) {
         QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"),
             QStringLiteral("velqi-notify --lock; sleep 0.3; state=mem; grep -qw mem /sys/power/state || state=freeze; echo $state > /sys/power/state")});
-    } else if (action == Reboot) {
+    } else if (action == Reboot && !Platform::instance().isAndroid()) {
         QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"),
             QStringLiteral("echo reboot > /run/velqi-power-action && sync && pkill -TERM -P \"$VELQI_SESSION_PID\" -x velqi-shell")});
-    } else if (action == Shutdown) {
+    } else if (action == Shutdown && !Platform::instance().isAndroid()) {
         QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"),
             QStringLiteral("echo poweroff > /run/velqi-power-action && sync && pkill -TERM -P \"$VELQI_SESSION_PID\" -x velqi-shell")});
     }
@@ -823,8 +846,12 @@ void PowerMenuDialog::executeAction(Action action) {
 PowerMenuDialog::PowerMenuDialog(QWidget *parent)
     : QDialog(parent, Qt::Dialog | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint) {
     setModal(true);
-    setFixedWidth(340);
+    int dlgW = 340;
+    if (QScreen *scr = QApplication::primaryScreen())
+        dlgW = qMin(360, qMax(290, scr->availableGeometry().width() - 28));
+    setFixedWidth(dlgW);
 
+    const bool android = Platform::instance().isAndroid();
     const auto &t = Theme::instance();
     const auto &p = t.palette();
     auto *lay = new QVBoxLayout(this);
@@ -832,10 +859,11 @@ PowerMenuDialog::PowerMenuDialog(QWidget *parent)
     lay->setSpacing(6);
 
     auto *hdr = new QHBoxLayout();
-    auto *title = new QLabel(QStringLiteral("Power"), this);
+    auto *title = new QLabel(android ? QStringLiteral("Velqi Session") : QStringLiteral("Power"), this);
     title->setFont(t.font(TypeRole::TitleLarge));
     title->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(p.onSurface.name()));
-    auto *closeBtn = new IconButton(QStringLiteral("close"), 28, 15, IconButton::Standard, this);
+    const int btnSz = Platform::instance().isTouchMode() ? 38 : 28;
+    auto *closeBtn = new IconButton(QStringLiteral("close"), btnSz, 16, IconButton::Standard, this);
     connect(closeBtn, &QAbstractButton::clicked, this, &QDialog::reject);
     hdr->addWidget(title);
     hdr->addStretch(1);
@@ -846,6 +874,7 @@ PowerMenuDialog::PowerMenuDialog(QWidget *parent)
     auto addRow = [&](const QString &icon, const QString &label, const QString &sub,
                       Action act, PreferenceRow::GroupPos pos, bool enabled = true) {
         auto *row = new PreferenceRow(icon, label, sub, pos, this);
+        row->setMinimumHeight(Platform::instance().rowMinHeight());
         row->setClickable(enabled);
         row->setEnabled(enabled);
         connect(row, &PreferenceRow::clicked, this, [this, act]() {
@@ -855,15 +884,27 @@ PowerMenuDialog::PowerMenuDialog(QWidget *parent)
         lay->addWidget(row);
     };
 
-    const bool canSuspend = suspendSupported();
-    addRow(QStringLiteral("lock"),   QStringLiteral("Lock Screen"), QStringLiteral("Secure current session"), Lock, PreferenceRow::Top);
-    addRow(QStringLiteral("logout"), QStringLiteral("Log Out"),     QStringLiteral("End current desktop session"), Logout, PreferenceRow::Middle);
-    addRow(QStringLiteral("sleep"),  QStringLiteral("Suspend"),
-           canSuspend ? QStringLiteral("Pause system in low-power RAM state")
-                      : QStringLiteral("Not supported by this firmware/hardware"),
-           Suspend, PreferenceRow::Middle, canSuspend);
-    addRow(QStringLiteral("reboot"), QStringLiteral("Restart"),     QStringLiteral("Reboot Velqi OS"), Reboot, PreferenceRow::Middle);
-    addRow(QStringLiteral("power"),  QStringLiteral("Shut Down"),   QStringLiteral("Power off computer safely"), Shutdown, PreferenceRow::Bottom);
+    if (android) {
+        addRow(QStringLiteral("lock"),    QStringLiteral("Lock Velqi Session"),
+               QStringLiteral("Lock the desktop without closing apps"), Lock, PreferenceRow::Top);
+        addRow(QStringLiteral("refresh"), QStringLiteral("Restart Velqi Desktop"),
+               QStringLiteral("Reload shell and apply scaling or theme changes"), RestartDesktop, PreferenceRow::Middle);
+        addRow(QStringLiteral("logout"),  QStringLiteral("Log Out"),
+               QStringLiteral("Close Velqi Desktop and return to Termux"), Logout, PreferenceRow::Middle);
+        addRow(QStringLiteral("power"),   QStringLiteral("Stop Velqi Session"),
+               QStringLiteral("Stop desktop, audio, and Termux:X11 safely (keeps Android running)"),
+               StopSession, PreferenceRow::Bottom);
+    } else {
+        const bool canSuspend = suspendSupported();
+        addRow(QStringLiteral("lock"),   QStringLiteral("Lock Screen"), QStringLiteral("Secure current session"), Lock, PreferenceRow::Top);
+        addRow(QStringLiteral("logout"), QStringLiteral("Log Out"),     QStringLiteral("End current desktop session"), Logout, PreferenceRow::Middle);
+        addRow(QStringLiteral("sleep"),  QStringLiteral("Suspend"),
+               canSuspend ? QStringLiteral("Pause system in low-power RAM state")
+                          : QStringLiteral("Not supported by this firmware/hardware"),
+               Suspend, PreferenceRow::Middle, canSuspend);
+        addRow(QStringLiteral("reboot"), QStringLiteral("Restart"),     QStringLiteral("Reboot Velqi OS"), Reboot, PreferenceRow::Middle);
+        addRow(QStringLiteral("power"),  QStringLiteral("Shut Down"),   QStringLiteral("Power off computer safely"), Shutdown, PreferenceRow::Bottom);
+    }
 }
 
 void PowerMenuDialog::paintEvent(QPaintEvent *) {

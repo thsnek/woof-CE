@@ -64,14 +64,16 @@ This repository contains **Velqi OS 0.2.0**, a lightweight, modern, bootable Lin
 │   └── arm64/debian/velqi/README.md      # Honest ARM64 scaffolding & verification requirements (not yet built/supported)
 ├── woof-code/rootfs-petbuilds/
 │   └── velqi-desktop/                    # Multi-arch Woof-CE petbuild compiling velqi/ inside target chroot
+├── android/                              # Android / Termux:X11 ARM64 edition (installer, session launcher, audio, clipboard, OSK, userspace updater, catalog)
 ├── scripts/
 │   ├── fetch-velqi-kernel.sh             # Multi-arch Woof-CE huge kernel fetcher (--arch x86_64|x86)
 │   ├── build-velqi.sh                    # End-to-end hybrid BIOS+UEFI GRUB2 ISO + QCOW2 builder (--arch x86_64|x86)
+│   ├── build-velqi-android-arm64.sh      # Reproducible ARM64 (aarch64) Android Desktop tarball builder
 │   ├── make-qcow2.sh                     # Builds hybrid BIOS+UEFI GPT persistent A/B QCOW2 image
 │   ├── make-grub-splash.py               # Generates minimalist Velqi GRUB2 splash PNG
 │   ├── run-qemu.sh                       # Convenience QEMU launcher (--arch x86_64|x86, --uefi, --virtio, --vectras)
 │   └── sign-manifest.sh                  # Ed25519 signing/verification helper (OpenSSL)
-└── docs/                                 # Static GitHub Pages catalog, browser edition notes, release keys
+└── docs/                                 # Static GitHub Pages catalog, browser edition notes, Android Termux:X11 docs, release keys
 ```
 
 ---
@@ -81,8 +83,10 @@ This repository contains **Velqi OS 0.2.0**, a lightweight, modern, bootable Lin
 - **`x86_64` / AMD64 (Primary Modern PC Edition)**:
   - Uses official Woof-CE 64-bit usrmerge huge kernel (`6.18.71-x86_64`) with full multi-GB RAM addressing (no 853 MiB ceiling) and desktop hardware drivers preserved (Intel `i915`/`xe`, AMD `amdgpu`/`radeon`, NVIDIA `nouveau`, Wi-Fi/mac80211, Ethernet, Bluetooth, NVMe/SATA/VirtIO, ALSA/HDA audio, USB, ACPI battery/sensors, touchpads).
 - **`x86` / `i686` (Legacy Hardware & Lightweight Virtualization Edition)**:
-  - Uses official Woof-CE 32-bit usrmerge huge kernel (`6.18.71-x86`). Note that upstream Linux 6.18 removed `CONFIG_HIGHMEM64G`, limiting usable lowmem to ~853 MiB on this kernel (optimal for Vectras VM / v86 where 512–1024 MiB guest RAM + ZRAM is ideal). Users needing >1 GiB RAM on physical PCs should use **`velqi-0.2.0-x86_64`** or supply a 6.12 LTS `CONFIG_HIGHMEM64G=y` kernel via `VELQI_KERNEL_URL`.
-- **`ARM64` / `AArch64`**:
+  - Uses official Woof-CE 32-bit usrmerge huge kernel (`6.18.71-x86`). Note that upstream Linux 6.18 removed `CONFIG_HIGHMEM64G`, limiting usable lowmem to ~853 MiB on this kernel (optimal for Vectras VM / v86 where 512–1024 MiB guest RAM + ZRAM is ideal). Users needing >1 GiB RAM on physical PCs should use **`velqi-0.2.1-x86_64`** or supply a 6.12 LTS `CONFIG_HIGHMEM64G=y` kernel via `VELQI_KERNEL_URL`.
+- **`ARM64` / `AArch64` — Android / Termux:X11 Desktop Edition**:
+  - Rootless native ARM64 userspace desktop built from the shared `velqi/` C++17/Qt5 codebase (`VelqiPlatform` Android adaptation, live Touch/Mouse modes, Android scoped storage, native Termux:X11 + PulseAudio + optional VirGL GPU acceleration, userspace snapshot updates). Does **not** require root, QEMU, an ISO, or a QCOW2 image. See `docs/android/ARCHITECTURE.md` and `docs/android/INSTALL.md`.
+- **`ARM64` / `AArch64` — Bootable Linux ISO/QCOW2**:
   - Scaffolding documented in `woof-distro/arm64/debian/velqi/README.md`; not claimed as supported until built and boot-verified.
 
 ---
@@ -103,17 +107,21 @@ Both `scripts/make-qcow2.sh` and `velqi-installer` (`velqi-install-backend`) dep
 ## 5. Building & Testing Locally
 
 ```bash
-# Fast host C++/Qt5 desktop iteration
-cmake -S velqi -B build-velqi -G Ninja -DCMAKE_BUILD_TYPE=Release
+# Fast host C++/Qt5 desktop iteration + regression tests
+cmake -S velqi -B build-velqi -G Ninja -DCMAKE_BUILD_TYPE=Release -DVELQI_TESTS=ON
 cmake --build build-velqi
+ctest --test-dir build-velqi --output-on-failure
 
-# Full reproducible Hybrid BIOS+UEFI ISO & Persistent QCOW2 builds
+# Android / Termux:X11 ARM64 (aarch64) Desktop bundle
+./scripts/build-velqi-android-arm64.sh
+
+# Full reproducible Hybrid BIOS+UEFI ISO & Persistent QCOW2 builds (PC editions)
 ./scripts/build-velqi.sh --arch x86_64   # Primary modern 64-bit edition
 ./scripts/build-velqi.sh --arch x86      # Legacy 32-bit / Vectras / Browser edition
 
 # Boot in QEMU (Legacy BIOS or OVMF UEFI)
-./scripts/run-qemu.sh --arch x86_64 --iso out/velqi-0.2.0-x86_64.iso --ram 2048 --cpus 2
-./scripts/run-qemu.sh --arch x86_64 --iso out/velqi-0.2.0-x86_64.iso --ram 2048 --cpus 2 --uefi
-./scripts/run-qemu.sh --arch x86_64 --qcow2 out/velqi-0.2.0-x86_64.qcow2 --ram 2048 --cpus 2 --uefi --virtio
-./scripts/run-qemu.sh --arch x86 --qcow2 out/velqi-0.2.0-x86.qcow2 --vectras
+./scripts/run-qemu.sh --arch x86_64 --iso out/velqi-0.2.1-x86_64.iso --ram 2048 --cpus 2
+./scripts/run-qemu.sh --arch x86_64 --iso out/velqi-0.2.1-x86_64.iso --ram 2048 --cpus 2 --uefi
+./scripts/run-qemu.sh --arch x86_64 --qcow2 out/velqi-0.2.1-x86_64.qcow2 --ram 2048 --cpus 2 --uefi --virtio
+./scripts/run-qemu.sh --arch x86 --qcow2 out/velqi-0.2.1-x86.qcow2 --vectras
 ```

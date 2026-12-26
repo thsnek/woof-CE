@@ -1,5 +1,6 @@
 #include "VelqiIcon.h"
 #include "VelqiIpc.h"
+#include "VelqiPlatform.h"
 #include "VelqiTheme.h"
 #include "VelqiWidgets.h"
 #include "VelqiWindow.h"
@@ -64,7 +65,11 @@ class StoreWindow : public Velqi::Window {
 public:
     StoreWindow()
         : Velqi::Window(QStringLiteral("Velqi Store"), QStringLiteral("store"), QSize(920, 620)) {
-        m_search = new Velqi::SearchBar(QStringLiteral("Search applications & drivers..."), this);
+        m_search = new Velqi::SearchBar(
+            Velqi::Platform::instance().isAndroid()
+                ? QStringLiteral("Search applications & games...")
+                : QStringLiteral("Search applications & drivers..."),
+            this);
         m_search->setFixedWidth(250);
         m_search->setFixedHeight(32);
         connect(m_search, &Velqi::SearchBar::textChanged, this, &StoreWindow::renderCatalog);
@@ -98,9 +103,11 @@ public:
         auto *hdrRow = new QHBoxLayout();
         auto *hdrCol = new QVBoxLayout();
         hdrCol->setSpacing(2);
-        auto *hTitle = new QLabel(QStringLiteral("Applications & Drivers"), contentWidget());
+        const bool android = Velqi::Platform::instance().isAndroid();
+        auto *hTitle = new QLabel(android ? QStringLiteral("Applications & Games") : QStringLiteral("Applications & Drivers"), contentWidget());
         hTitle->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::HeadlineLarge));
-        auto *hSub = new QLabel(QStringLiteral("Available for this system · Select an application for details"), contentWidget());
+        auto *hSub = new QLabel(android ? QStringLiteral("ARM64 Android runtime catalog · Select an application for details")
+                                        : QStringLiteral("Available for this system · Select an application for details"), contentWidget());
         hSub->setObjectName(QStringLiteral("storeMuted"));
         hdrCol->addWidget(hTitle);
         hdrCol->addWidget(hSub);
@@ -129,14 +136,15 @@ public:
         m_progWrap->hide();
         root->addWidget(m_progWrap);
 
-        // Category filter strip
+        // Category filter strip (hide PC-only Drivers category on Android)
         auto *catRow = new QHBoxLayout();
         catRow->setSpacing(6);
-        const QStringList cats = {
+        QStringList cats = {
             QStringLiteral("All"), QStringLiteral("Installed"), QStringLiteral("Internet"),
             QStringLiteral("Productivity"), QStringLiteral("Media"), QStringLiteral("Developer"),
-            QStringLiteral("Drivers"), QStringLiteral("Games")
+            QStringLiteral("Games")
         };
+        if (!android) cats.insert(6, QStringLiteral("Drivers"));
         for (const QString &c : cats) {
             auto *ch = new Velqi::Chip(c, true, contentWidget());
             ch->setChecked(c == QStringLiteral("All"));
@@ -154,6 +162,7 @@ public:
         auto *scroll = new QScrollArea(contentWidget());
         scroll->setWidgetResizable(true);
         scroll->viewport()->setStyleSheet(QStringLiteral("background: transparent;"));
+        Velqi::Platform::installTouchScroll(scroll);
         m_catalogHost = new QWidget(scroll);
         m_catalogHost->setStyleSheet(QStringLiteral("background: transparent;"));
         m_catalogLay = new QVBoxLayout(m_catalogHost);

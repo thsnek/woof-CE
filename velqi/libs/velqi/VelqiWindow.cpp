@@ -1,6 +1,7 @@
 #include "VelqiWindow.h"
 #include "VelqiIcon.h"
 #include "VelqiPerformance.h"
+#include "VelqiPlatform.h"
 #include "VelqiTheme.h"
 
 #include <QApplication>
@@ -18,8 +19,6 @@
 namespace Velqi {
 
 static constexpr int kCornerRadius = 12;
-static constexpr int kHeaderHeight = 42;
-static constexpr int kResizeMargin = 7;
 
 Window::Window(const QString &title, const QString &appIconKey,
                const QSize &defaultSize, QWidget *parent)
@@ -28,14 +27,20 @@ Window::Window(const QString &title, const QString &appIconKey,
     setMouseTracking(true);
     setWindowTitle(title);
     setWindowIcon(Icon::appIcon(appIconKey, 32));
-    setMinimumSize(360, 260);
+    setMinimumSize(320, 260);
 
-    // Clamp initial size cleanly to available display work area (supports 800x600 & 1024x768)
+    // Clamp initial size cleanly to available display work area (supports phone portrait, 800x600 & desktop)
     const QRect wa = workAreaRect();
-    const int initW = qMin(defaultSize.width(), qMax(360, wa.width() - 24));
-    const int initH = qMin(defaultSize.height(), qMax(260, wa.height() - 24));
-    resize(initW, initH);
-    move(wa.left() + (wa.width() - initW) / 2, wa.top() + (wa.height() - initH) / 2);
+    if (Platform::instance().isAndroid() && wa.width() < 760) {
+        m_snap = Maximized;
+        m_normalGeom = QRect(wa.left() + 8, wa.top() + 8, qMax(320, wa.width() - 16), qMax(260, wa.height() - 16));
+        setGeometry(wa);
+    } else {
+        const int initW = qMin(defaultSize.width(), qMax(320, wa.width() - 24));
+        const int initH = qMin(defaultSize.height(), qMax(260, wa.height() - 24));
+        resize(initW, initH);
+        move(wa.left() + (wa.width() - initW) / 2, wa.top() + (wa.height() - initH) / 2);
+    }
 
     m_maskTimer = new QTimer(this);
     m_maskTimer->setSingleShot(true);
@@ -47,7 +52,7 @@ Window::Window(const QString &title, const QString &appIconKey,
 
     m_header = new QWidget(this);
     m_header->setObjectName(QStringLiteral("velqiHeader"));
-    m_header->setFixedHeight(kHeaderHeight);
+    m_header->setFixedHeight(Platform::instance().windowHeaderHeight());
     m_header->setMouseTracking(true);
 
     auto *hlay = new QHBoxLayout(m_header);
@@ -63,11 +68,13 @@ Window::Window(const QString &title, const QString &appIconKey,
     m_headerExtra->setContentsMargins(0, 0, 0, 0);
     m_headerExtra->setSpacing(6);
 
-    m_minBtn = new IconButton(QStringLiteral("minimize"), 28, 15, IconButton::Standard, m_header);
+    const int btnSz = Platform::instance().windowButtonSize();
+    const int icnSz = Platform::instance().isTouchMode() ? 18 : 15;
+    m_minBtn = new IconButton(QStringLiteral("minimize"), btnSz, icnSz, IconButton::Standard, m_header);
     m_minBtn->setToolTip(QStringLiteral("Minimize"));
-    m_maxBtn = new IconButton(QStringLiteral("maximize"), 28, 14, IconButton::Standard, m_header);
+    m_maxBtn = new IconButton(QStringLiteral("maximize"), btnSz, icnSz - 1, IconButton::Standard, m_header);
     m_maxBtn->setToolTip(QStringLiteral("Maximize"));
-    m_closeBtn = new IconButton(QStringLiteral("close"), 28, 15, IconButton::DangerHover, m_header);
+    m_closeBtn = new IconButton(QStringLiteral("close"), btnSz, icnSz, IconButton::DangerHover, m_header);
     m_closeBtn->setToolTip(QStringLiteral("Close"));
 
     connect(m_minBtn, &QAbstractButton::clicked, this, &QWidget::showMinimized);
@@ -94,20 +101,58 @@ Window::Window(const QString &title, const QString &appIconKey,
     root->addWidget(m_content, 1);
 
     connect(&Theme::instance(), &Theme::changed, this, &Window::applyTheme);
+    connect(&Platform::instance(), &Platform::inputModeChanged, this, [this](InputMode) { applyInputMode(); });
+    if (QScreen *scr = QApplication::primaryScreen()) {
+        connect(scr, &QScreen::geometryChanged, this, [this](const QRect &) { clampToWorkArea(); });
+    }
     Theme::instance().applyToApplication();
     applyTheme();
+    applyInputMode();
     updateRoundedMask();
+    m_lastCompact = isCompactLayout();
+}
+
+void Window::applyInputMode() {
+    const auto &plat = Platform::instance();
+    m_header->setFixedHeight(plat.windowHeaderHeight());
+    const int btnSz = plat.windowButtonSize();
+    const int icnSz = plat.isTouchMode() ? 18 : 15;
+    m_minBtn->setButtonSize(btnSz, icnSz);
+    m_maxBtn->setButtonSize(btnSz, icnSz - 1);
+    m_closeBtn->setButtonSize(btnSz, icnSz);
+    if (m_snap == Maximized)
+        setGeometry(workAreaRect());
+    update();
+}
+
+void Window::clampToWorkArea() {
+    const QRect wa = workAreaRect();
+    if (m_snap == Maximized || (Platform::instance().isAndroid() && wa.width() < 760)) {
+        m_snap = Maximized;
+        setGeometry(wa);
+        updateRoundedMask();
+        return;
+    }
+    QRect g = geometry();
+    if (g.width() > wa.width()) g.setWidth(wa.width());
+    if (g.height() > wa.height()) g.setHeight(wa.height());
+    if (g.right() > wa.right()) g.moveRight(wa.right());
+    if (g.bottom() > wa.bottom()) g.moveBottom(wa.bottom());
+    if (g.left() < wa.left()) g.moveLeft(wa.left());
+    if (g.top() < wa.top()) g.moveTop(wa.top());
+    if (g != geometry()) setGeometry(g);
 }
 
 QRect Window::workAreaRect() const {
     QScreen *scr = screen() ? screen() : QApplication::primaryScreen();
     if (!scr) return QRect(0, 0, 1024, 716);
     QRect avail = scr->availableGeometry();
+    const int sh = Platform::instance().shelfHeight() + 4;
     if (avail.height() == scr->geometry().height()) {
         QSettings ds(QDir::homePath() + QStringLiteral("/.config/velqi/desktop.conf"), QSettings::IniFormat);
         const bool topShelf = (ds.value(QStringLiteral("shelf_position"), QStringLiteral("bottom")).toString() == QLatin1String("top"));
-        if (topShelf) avail.adjust(0, 50, 0, 0);
-        else avail.adjust(0, 0, 0, -50);
+        if (topShelf) avail.adjust(0, sh, 0, 0);
+        else avail.adjust(0, 0, 0, -sh);
     }
     return avail;
 }
@@ -187,6 +232,11 @@ void Window::updateRoundedMask() {
 
 void Window::resizeEvent(QResizeEvent *event) {
     QWidget::resizeEvent(event);
+    const bool compact = isCompactLayout();
+    if (compact != m_lastCompact) {
+        m_lastCompact = compact;
+        onResponsiveChanged(compact);
+    }
     if (m_snap != Unsnapped) return;
     if (Performance::instance().settings().deferWindowMaskOnResize && m_resizeEdges != None) {
         m_maskTimer->start(120);
@@ -206,6 +256,8 @@ void Window::changeEvent(QEvent *event) {
 
 void Window::showEvent(QShowEvent *event) {
     QWidget::showEvent(event);
+    m_lastCompact = isCompactLayout();
+    onResponsiveChanged(m_lastCompact);
     onVisibilityChanged(!isMinimized());
 }
 
@@ -245,11 +297,12 @@ void Window::paintEvent(QPaintEvent *) {
 
 int Window::detectEdge(const QPoint &pos) const {
     if (m_snap == Maximized) return None;
+    const int margin = Platform::instance().resizeGripMargin();
     int edge = None;
-    if (pos.x() <= kResizeMargin) edge |= Left;
-    if (pos.x() >= width() - kResizeMargin) edge |= Right;
-    if (pos.y() <= kResizeMargin) edge |= Top;
-    if (pos.y() >= height() - kResizeMargin) edge |= Bottom;
+    if (pos.x() <= margin) edge |= Left;
+    if (pos.x() >= width() - margin) edge |= Right;
+    if (pos.y() <= margin) edge |= Top;
+    if (pos.y() >= height() - margin) edge |= Bottom;
     return edge;
 }
 
@@ -258,7 +311,7 @@ void Window::mousePressEvent(QMouseEvent *event) {
         m_resizeEdges = detectEdge(event->pos());
         m_dragStartGlobal = event->globalPos();
         m_dragStartGeom = geometry();
-        if (m_resizeEdges == None && event->pos().y() <= kHeaderHeight)
+        if (m_resizeEdges == None && event->pos().y() <= m_header->height())
             m_dragging = true;
     }
     QWidget::mousePressEvent(event);
@@ -270,7 +323,7 @@ void Window::mouseMoveEvent(QMouseEvent *event) {
             const qreal ratio = width() > 0 ? qreal(event->pos().x()) / width() : 0.5;
             restoreNormal();
             const int nx = event->globalPos().x() - int(width() * ratio);
-            const int ny = event->globalPos().y() - kHeaderHeight / 2;
+            const int ny = event->globalPos().y() - m_header->height() / 2;
             move(nx, ny);
             m_dragStartGlobal = event->globalPos();
             m_dragStartGeom = geometry();
@@ -319,7 +372,7 @@ void Window::mouseReleaseEvent(QMouseEvent *event) {
 }
 
 void Window::mouseDoubleClickEvent(QMouseEvent *event) {
-    if (event->button() == Qt::LeftButton && event->pos().y() <= kHeaderHeight)
+    if (event->button() == Qt::LeftButton && event->pos().y() <= m_header->height())
         toggleMaximize();
     QWidget::mouseDoubleClickEvent(event);
 }

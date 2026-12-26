@@ -1,13 +1,17 @@
 #include "ShellWidgets.h"
 #include "VelqiIcon.h"
 #include "VelqiPerformance.h"
+#include "VelqiPlatform.h"
 #include "VelqiTheme.h"
 
 #include <QAbstractNativeEventFilter>
 #include <QApplication>
 #include <QBitmap>
+#include <QContextMenuEvent>
 #include <QDir>
+#include <QMenu>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QTimer>
 #include <QFile>
 #include <QImageReader>
@@ -233,6 +237,12 @@ void QuickFeatureTile::paintEvent(QPaintEvent *) {
 DesktopCanvas::DesktopCanvas(QWidget *parent)
     : QWidget(parent, Qt::Window | Qt::FramelessWindowHint) {
     setAttribute(Qt::WA_X11NetWmWindowTypeDesktop, true);
+    m_longPressTimer.setSingleShot(true);
+    m_longPressTimer.setInterval(550);
+    connect(&m_longPressTimer, &QTimer::timeout, this, [this]() {
+        if (Platform::instance().isTouchMode())
+            showDesktopMenu(m_pressGlobal);
+    });
     connect(&Theme::instance(), &Theme::changed, this, &DesktopCanvas::reloadWallpaper);
 }
 
@@ -266,7 +276,48 @@ void DesktopCanvas::paintEvent(QPaintEvent *) {
 
 void DesktopCanvas::mousePressEvent(QMouseEvent *event) {
     emit desktopClicked();
+    if (event->button() == Qt::LeftButton && Platform::instance().isTouchMode()) {
+        m_pressGlobal = event->globalPos();
+        m_longPressTimer.start();
+    }
     QWidget::mousePressEvent(event);
+}
+
+void DesktopCanvas::mouseMoveEvent(QMouseEvent *event) {
+    if (m_longPressTimer.isActive() && (event->globalPos() - m_pressGlobal).manhattanLength() > 14)
+        m_longPressTimer.stop();
+    QWidget::mouseMoveEvent(event);
+}
+
+void DesktopCanvas::mouseReleaseEvent(QMouseEvent *event) {
+    m_longPressTimer.stop();
+    QWidget::mouseReleaseEvent(event);
+}
+
+void DesktopCanvas::contextMenuEvent(QContextMenuEvent *event) {
+    showDesktopMenu(event->globalPos());
+}
+
+void DesktopCanvas::showDesktopMenu(const QPoint &globalPos) {
+    QMenu menu(this);
+    const bool touch = Platform::instance().isTouchMode();
+    auto *switchAct = menu.addAction(touch ? QStringLiteral("Switch to Mouse Mode") : QStringLiteral("Switch to Touch Mode"));
+    connect(switchAct, &QAction::triggered, this, []() { Platform::instance().toggleInputMode(true); });
+    menu.addSeparator();
+    auto *wpAct = menu.addAction(QStringLiteral("Change Wallpaper..."));
+    connect(wpAct, &QAction::triggered, this, [this]() { emit openSettingsRequested(QStringLiteral("appearance")); });
+    auto *dispAct = menu.addAction(QStringLiteral("Display & Scaling..."));
+    connect(dispAct, &QAction::triggered, this, [this]() { emit openSettingsRequested(QStringLiteral("display")); });
+    auto *termAct = menu.addAction(QStringLiteral("Open Terminal"));
+    connect(termAct, &QAction::triggered, this, []() { launchCommand(QStringLiteral("velqi-terminal")); });
+    if (Platform::instance().isAndroid()) {
+        auto *oskAct = menu.addAction(QStringLiteral("Toggle On-Screen Keyboard"));
+        connect(oskAct, &QAction::triggered, this, []() { Platform::instance().toggleVirtualKeyboard(); });
+    }
+    menu.addSeparator();
+    auto *pwrAct = menu.addAction(Platform::instance().isAndroid() ? QStringLiteral("Velqi Session...") : QStringLiteral("Power..."));
+    connect(pwrAct, &QAction::triggered, this, [this]() { emit powerMenuRequested(); });
+    menu.exec(globalPos);
 }
 
 // ============================================================
@@ -277,11 +328,11 @@ AppLauncher::AppLauncher(QWidget *parent)
     setFixedSize(634, 386);
 
     auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(22, 18, 22, 14);
+    root->setContentsMargins(20, 16, 20, 14);
     root->setSpacing(12);
 
     m_search = new SearchBar(QStringLiteral("Search applications..."), this);
-    m_search->setFixedHeight(38);
+    m_search->setFixedHeight(Platform::instance().isTouchMode() ? 44 : 38);
     connect(m_search, &SearchBar::textChanged, this, &AppLauncher::rebuildGrid);
     connect(m_search, &SearchBar::returnPressed, this, [this]() {
         for (int i = 0; i < m_grid->count(); ++i) {
@@ -305,12 +356,13 @@ AppLauncher::AppLauncher(QWidget *parent)
     scroll->setWidgetResizable(true);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll->viewport()->setStyleSheet(QStringLiteral("background: transparent;"));
+    Platform::installTouchScroll(scroll);
     m_gridContainer = new QWidget(scroll);
     m_gridContainer->setStyleSheet(QStringLiteral("background: transparent;"));
     m_grid = new QGridLayout(m_gridContainer);
     m_grid->setContentsMargins(0, 4, 0, 0);
-    m_grid->setHorizontalSpacing(2);
-    m_grid->setVerticalSpacing(6);
+    m_grid->setHorizontalSpacing(4);
+    m_grid->setVerticalSpacing(8);
     m_grid->setAlignment(Qt::AlignTop | Qt::AlignLeft);
     scroll->setWidget(m_gridContainer);
     root->addWidget(scroll, 1);
@@ -327,13 +379,15 @@ AppLauncher::AppLauncher(QWidget *parent)
     avatar->setFixedSize(28, 28);
     avatar->setAlignment(Qt::AlignCenter);
     avatar->setObjectName(QStringLiteral("launcherAvatar"));
-    auto *userLbl = new QLabel(qEnvironmentVariable("USER", QStringLiteral("root")), this);
+    auto *userLbl = new QLabel(qEnvironmentVariable("USER", QStringLiteral("velqi")), this);
     userLbl->setFont(Theme::instance().font(TypeRole::LabelLarge));
 
-    auto *powerBtn = new Button(QStringLiteral("Power"), Button::Tonal, this);
+    const bool android = Platform::instance().isAndroid();
+    auto *powerBtn = new Button(android ? QStringLiteral("Session") : QStringLiteral("Power"), Button::Tonal, this);
     powerBtn->setIconName(QStringLiteral("power"), 15);
-    powerBtn->setMinimumHeight(32);
-    powerBtn->setToolTip(QStringLiteral("Lock, log out, suspend, restart, or shut down"));
+    powerBtn->setMinimumHeight(Platform::instance().buttonMinHeight());
+    powerBtn->setToolTip(android ? QStringLiteral("Lock, restart desktop, log out, or stop session")
+                                 : QStringLiteral("Lock, log out, suspend, restart, or shut down"));
     connect(powerBtn, &QAbstractButton::clicked, this, [this]() { hide(); emit powerMenuRequested(); });
 
     footer->addWidget(avatar);
@@ -343,6 +397,9 @@ AppLauncher::AppLauncher(QWidget *parent)
     root->addLayout(footer);
 
     connect(&Theme::instance(), &Theme::changed, this, &AppLauncher::applyTheme);
+    connect(&Platform::instance(), &Platform::inputModeChanged, this, [this](InputMode) {
+        m_search->setFixedHeight(Platform::instance().isTouchMode() ? 44 : 38);
+    });
     reloadApps();
     applyTheme();
 }
@@ -351,15 +408,23 @@ void AppLauncher::reloadApps() {
     m_entries.clear();
     QStringList dirs;
     const QString envDir = qEnvironmentVariable("VELQI_DESKTOP_DIR");
-    if (!envDir.isEmpty()) dirs << envDir;
-    else dirs << QStringLiteral("/usr/share/applications") << QStringLiteral("/usr/local/share/applications");
+    if (!envDir.isEmpty()) {
+        dirs << envDir;
+    } else {
+        dirs << (Platform::instance().prefixPath() + QStringLiteral("/share/applications"))
+             << (QDir::homePath() + QStringLiteral("/.local/share/applications"))
+             << QStringLiteral("/usr/share/applications")
+             << QStringLiteral("/usr/local/share/applications");
+    }
 
+    const bool android = Platform::instance().isAndroid();
     QSet<QString> seen;
     for (const QString &dirPath : dirs) {
         QDir dir(dirPath);
         if (!dir.exists()) continue;
         for (const QString &file : dir.entryList({QStringLiteral("*.desktop")}, QDir::Files, QDir::Name)) {
             if (seen.contains(file)) continue;
+            if (android && file == QLatin1String("velqi-installer.desktop")) continue;
             QFile f(dir.filePath(file));
             if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) continue;
             QTextStream in(&f);
@@ -400,7 +465,7 @@ void AppLauncher::rebuildGrid(const QString &filter) {
     }
     const QString q = filter.trimmed();
     int col = 0, row = 0;
-    const int cols = 6;
+    const int cols = qMax(3, m_cols);
     for (const auto &e : m_entries) {
         if (m_gamesOnly && !e.category.split(';').contains(QStringLiteral("Game"))) continue;
         if (!q.isEmpty() && !e.name.contains(q, Qt::CaseInsensitive) && !e.comment.contains(q, Qt::CaseInsensitive))
@@ -430,18 +495,26 @@ void AppLauncher::applyTheme() {
 }
 
 void AppLauncher::popupAt(const QRect &screenGeom) {
-    int w = qMin(634, screenGeom.width() - 28);
-    int h = qMin(410, screenGeom.height() - 74);
+    const int shelfH = Platform::instance().shelfHeight();
+    const int w = qMin(640, qMax(316, screenGeom.width() - 24));
+    const int h = qMin(Platform::isPortraitScreen() ? 520 : 420, qMax(280, screenGeom.height() - shelfH - 28));
     setFixedSize(w, h);
+    const int nextCols = qBound(3, (w - 44) / 100, 6);
+    if (nextCols != m_cols) {
+        m_cols = nextCols;
+        rebuildGrid(m_search->text());
+    }
     QSettings ds(QDir::homePath() + QStringLiteral("/.config/velqi/desktop.conf"), QSettings::IniFormat);
     const bool topShelf = (ds.value(QStringLiteral("shelf_position"), QStringLiteral("bottom")).toString() == QLatin1String("top"));
-    const int py = topShelf ? (screenGeom.y() + 60) : (screenGeom.y() + screenGeom.height() - h - 60);
-    move(screenGeom.x() + 12, py);
+    const int py = topShelf ? (screenGeom.y() + shelfH + 8) : (screenGeom.y() + screenGeom.height() - h - shelfH - 8);
+    const int px = screenGeom.width() < 700 ? (screenGeom.x() + (screenGeom.width() - w) / 2) : (screenGeom.x() + 12);
+    move(px, py);
     m_search->clear();
     show();
     raise();
     activateWindow();
-    m_search->lineEdit()->setFocus();
+    if (!Platform::instance().isTouchMode())
+        m_search->lineEdit()->setFocus();
 }
 
 void AppLauncher::resizeEvent(QResizeEvent *e) { QWidget::resizeEvent(e); applyRoundedMask(this, 14); }
@@ -464,23 +537,25 @@ void AppLauncher::paintEvent(QPaintEvent *) {
 QuickSettingsPanel::QuickSettingsPanel(QWidget *parent)
     : QWidget(parent, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint) {
     setFixedWidth(356);
+    const bool android = Platform::instance().isAndroid();
 
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(14, 12, 14, 14);
     root->setSpacing(10);
 
-    // Top Header: user + battery (if present) + Settings + single unified Power menu button
+    // Top Header: user + battery (if present) + Settings + single unified Power/Session button
     auto *top = new QHBoxLayout();
     top->setSpacing(6);
-    auto *userLbl = new QLabel(qEnvironmentVariable("USER", QStringLiteral("root")), this);
+    auto *userLbl = new QLabel(qEnvironmentVariable("USER", QStringLiteral("velqi")), this);
     userLbl->setFont(Theme::instance().font(TypeRole::LabelLarge));
     m_batLbl = new QLabel(this);
     m_batLbl->setFont(Theme::instance().font(TypeRole::LabelMedium));
     m_batLbl->hide();
-    auto *settingsBtn = new IconButton(QStringLiteral("settings"), 32, 16, IconButton::Standard, this);
+    const int hdrBtnSz = Platform::instance().isTouchMode() ? 38 : 32;
+    auto *settingsBtn = new IconButton(QStringLiteral("settings"), hdrBtnSz, 16, IconButton::Standard, this);
     settingsBtn->setToolTip(QStringLiteral("Settings"));
-    auto *powerBtn = new IconButton(QStringLiteral("power"), 32, 16, IconButton::Standard, this);
-    powerBtn->setToolTip(QStringLiteral("Power menu"));
+    auto *powerBtn = new IconButton(QStringLiteral("power"), hdrBtnSz, 16, IconButton::Standard, this);
+    powerBtn->setToolTip(android ? QStringLiteral("Velqi Session menu") : QStringLiteral("Power menu"));
     connect(settingsBtn, &QAbstractButton::clicked, this, [this]() { hide(); emit openSettingsRequested(QString()); });
     connect(powerBtn, &QAbstractButton::clicked, this, [this]() { hide(); emit powerMenuRequested(); });
     top->addWidget(userLbl);
@@ -490,25 +565,50 @@ QuickSettingsPanel::QuickSettingsPanel(QWidget *parent)
     top->addWidget(powerBtn);
     root->addLayout(top);
 
-    // 2x2 Feature Tile Grid
+    // Feature Tile Grid — Live Touch/Mouse switcher on Android (zero fake hardware toggles!)
     auto *grid = new QGridLayout();
     grid->setSpacing(8);
-    m_netTile  = new QuickFeatureTile(QStringLiteral("network"), QStringLiteral("Network"), QStringLiteral("Checking..."), this);
-    m_darkTile = new QuickFeatureTile(QStringLiteral("moon"), QStringLiteral("Appearance"), QStringLiteral("Dark"), this);
-    m_dndTile  = new QuickFeatureTile(QStringLiteral("dnd"), QStringLiteral("Do Not Disturb"), QStringLiteral("Off"), this);
-    m_dispTile = new QuickFeatureTile(QStringLiteral("display"), QStringLiteral("Display"), QStringLiteral("Auto"), this);
-    grid->addWidget(m_netTile, 0, 0);
-    grid->addWidget(m_darkTile, 0, 1);
-    grid->addWidget(m_dndTile, 1, 0);
-    grid->addWidget(m_dispTile, 1, 1);
+    m_inputTile = new QuickFeatureTile(QStringLiteral("accessibility"), QStringLiteral("Input Mode"), QStringLiteral("Mouse"), this);
+    m_darkTile  = new QuickFeatureTile(QStringLiteral("moon"), QStringLiteral("Appearance"), QStringLiteral("Dark"), this);
+    m_dndTile   = new QuickFeatureTile(QStringLiteral("dnd"), QStringLiteral("Do Not Disturb"), QStringLiteral("Off"), this);
+    if (android) {
+        m_oskTile = new QuickFeatureTile(QStringLiteral("keyboard"), QStringLiteral("Keyboard"), QStringLiteral("Tap to toggle"), this);
+        m_dispTile = new QuickFeatureTile(QStringLiteral("display"), QStringLiteral("Scale"), QStringLiteral("100%"), this);
+        grid->addWidget(m_inputTile, 0, 0);
+        grid->addWidget(m_darkTile,  0, 1);
+        grid->addWidget(m_oskTile,   1, 0);
+        grid->addWidget(m_dispTile,  1, 1);
+        grid->addWidget(m_dndTile,   2, 0, 1, 2);
+        connect(m_oskTile, &QAbstractButton::clicked, this, [this]() {
+            hide();
+            Platform::instance().toggleVirtualKeyboard();
+        });
+    } else {
+        m_netTile  = new QuickFeatureTile(QStringLiteral("network"), QStringLiteral("Network"), QStringLiteral("Checking..."), this);
+        m_dispTile = new QuickFeatureTile(QStringLiteral("display"), QStringLiteral("Display"), QStringLiteral("Auto"), this);
+        grid->addWidget(m_netTile,   0, 0);
+        grid->addWidget(m_darkTile,  0, 1);
+        grid->addWidget(m_dndTile,   1, 0);
+        grid->addWidget(m_dispTile,  1, 1);
+        grid->addWidget(m_inputTile, 2, 0, 1, 2);
+        connect(m_netTile, &QAbstractButton::clicked, this, [this]() { hide(); emit openSettingsRequested(QStringLiteral("network")); });
+    }
     root->addLayout(grid);
 
-    // Expandable Display Resolution Drawer
+    connect(m_inputTile, &QAbstractButton::clicked, this, [this]() {
+        Platform::instance().toggleInputMode(true);
+        refreshInputModeTile();
+    });
+    connect(&Platform::instance(), &Platform::inputModeChanged, this, [this](InputMode) {
+        refreshInputModeTile();
+    });
+
+    // Expandable Display Resolution (PC) or Scale (Android) Drawer
     m_dispDrawer = new QWidget(this);
     auto *dlay = new QHBoxLayout(m_dispDrawer);
     dlay->setContentsMargins(2, 0, 2, 0);
     dlay->setSpacing(8);
-    auto *resLbl = new QLabel(QStringLiteral("Resolution"), m_dispDrawer);
+    auto *resLbl = new QLabel(android ? QStringLiteral("UI Scale") : QStringLiteral("Resolution"), m_dispDrawer);
     m_resCombo = new QComboBox(m_dispDrawer);
     dlay->addWidget(resLbl);
     dlay->addWidget(m_resCombo, 1);
@@ -523,20 +623,29 @@ QuickSettingsPanel::QuickSettingsPanel(QWidget *parent)
         QScreen *scr = QApplication::primaryScreen();
         if (scr) {
             QRect sg = scr->geometry();
+            const int shelfH = Platform::instance().shelfHeight();
             QSettings ds(QDir::homePath() + QStringLiteral("/.config/velqi/desktop.conf"), QSettings::IniFormat);
             const bool topShelf = (ds.value(QStringLiteral("shelf_position"), QStringLiteral("bottom")).toString() == QLatin1String("top"));
-            const int py = topShelf ? (sg.y() + 60) : (sg.y() + sg.height() - height() - 60);
-            move(sg.x() + sg.width() - width() - 12, py);
+            const int py = topShelf ? (sg.y() + shelfH + 8) : (sg.y() + sg.height() - height() - shelfH - 8);
+            move(qMax(sg.x() + 8, sg.x() + sg.width() - width() - 12), py);
         }
         applyRoundedMask(this, 14);
     });
-    connect(m_resCombo, &QComboBox::currentTextChanged, this, [this](const QString &mode) {
-        if (m_updatingUi || mode.isEmpty()) return;
-        QProcess::startDetached(QStringLiteral("xrandr"), {QStringLiteral("-s"), mode});
-        m_dispTile->setSubtitle(mode);
+    connect(m_resCombo, &QComboBox::currentTextChanged, this, [this, android](const QString &val) {
+        if (m_updatingUi || val.isEmpty()) return;
+        if (android) {
+            QString num = val;
+            num.remove('%');
+            const qreal sc = qBound(0.85, num.toDouble() / 100.0, 2.0);
+            Platform::instance().setDisplayScale(sc, true);
+            Theme::instance().setFontScale(qBound(0.85, sc, 1.40), true);
+            m_dispTile->setSubtitle(val);
+        } else {
+            QProcess::startDetached(QStringLiteral("xrandr"), {QStringLiteral("-s"), val});
+            m_dispTile->setSubtitle(val);
+        }
     });
 
-    connect(m_netTile, &QAbstractButton::clicked, this, [this]() { hide(); emit openSettingsRequested(QStringLiteral("network")); });
     connect(m_darkTile, &QAbstractButton::clicked, this, [this]() {
         bool next = !Theme::instance().isDark();
         Theme::instance().setDark(next, true);
@@ -551,10 +660,10 @@ QuickSettingsPanel::QuickSettingsPanel(QWidget *parent)
         emit dndChanged(m_dnd);
     });
 
-    // Precision Volume Slider Row
+    // Precision Volume Slider Row (PulseAudio on Android, ALSA on PC)
     auto *volRow = new QHBoxLayout();
     volRow->setSpacing(10);
-    m_muteBtn = new IconButton(QStringLiteral("volume"), 30, 17, IconButton::Standard, this);
+    m_muteBtn = new IconButton(QStringLiteral("volume"), Platform::instance().isTouchMode() ? 38 : 30, 17, IconButton::Standard, this);
     m_volSlider = new Slider(this);
     m_volSlider->setRange(0, 100);
     m_volPct = new QLabel(QStringLiteral("80%"), this);
@@ -566,10 +675,10 @@ QuickSettingsPanel::QuickSettingsPanel(QWidget *parent)
     volRow->addWidget(m_volPct);
     root->addLayout(volRow);
 
-    connect(m_muteBtn, &QAbstractButton::clicked, this, &QuickSettingsPanel::toggleAlsaMute);
+    connect(m_muteBtn, &QAbstractButton::clicked, this, &QuickSettingsPanel::toggleSystemMute);
     connect(m_volSlider, &Slider::valueChanged, this, [this](int v) {
         m_volPct->setText(QString::number(v) + '%');
-        if (!m_updatingUi) setAlsaVolume(v);
+        if (!m_updatingUi) setSystemVolume(v);
     });
 
     // Curated Accent & Dynamic Wallpaper Color Strip
@@ -586,11 +695,11 @@ QuickSettingsPanel::QuickSettingsPanel(QWidget *parent)
 
     for (const auto &preset : Theme::curatedAccents()) {
         auto *dot = new QPushButton(this);
-        dot->setFixedSize(20, 20);
+        dot->setFixedSize(22, 22);
         dot->setCursor(Qt::PointingHandCursor);
         dot->setToolTip(preset.name);
         dot->setStyleSheet(QStringLiteral(
-            "QPushButton { background: %1; border: 1.5px solid rgba(255,255,255,0.28); border-radius: 10px; }"
+            "QPushButton { background: %1; border: 1.5px solid rgba(255,255,255,0.28); border-radius: 11px; }"
             "QPushButton:hover { border-color: #FFFFFF; }"
         ).arg(preset.hex));
         QString hex = preset.hex;
@@ -606,9 +715,31 @@ QuickSettingsPanel::QuickSettingsPanel(QWidget *parent)
         m_autoChip->setChecked(Theme::instance().isDynamicColor());
         update();
     });
+    refreshInputModeTile();
+}
+
+void QuickSettingsPanel::refreshInputModeTile() {
+    if (!m_inputTile) return;
+    const bool touch = Platform::instance().isTouchMode();
+    m_inputTile->setActive(touch);
+    m_inputTile->setSubtitle(touch ? QStringLiteral("Touch Mode") : QStringLiteral("Mouse Mode"));
 }
 
 void QuickSettingsPanel::refreshResolutions() {
+    if (Platform::instance().isAndroid()) {
+        m_updatingUi = true;
+        m_resCombo->clear();
+        const QStringList scales = {QStringLiteral("100%"), QStringLiteral("115%"), QStringLiteral("125%"),
+                                    QStringLiteral("140%"), QStringLiteral("150%"), QStringLiteral("175%")};
+        m_resCombo->addItems(scales);
+        const int curPct = qRound(Platform::instance().displayScale() * 100.0);
+        const QString curText = QStringLiteral("%1%").arg(curPct);
+        if (m_resCombo->findText(curText) < 0) m_resCombo->addItem(curText);
+        m_resCombo->setCurrentText(curText);
+        m_dispTile->setSubtitle(curText);
+        m_updatingUi = false;
+        return;
+    }
     QScreen *scr = QApplication::primaryScreen();
     if (scr) {
         m_dispTile->setSubtitle(QStringLiteral("%1×%2").arg(scr->size().width()).arg(scr->size().height()));
@@ -648,21 +779,28 @@ void QuickSettingsPanel::refreshSystemState() {
     m_darkTile->setIconName(dark ? QStringLiteral("moon") : QStringLiteral("sun"));
     m_darkTile->setSubtitle(dark ? QStringLiteral("Dark") : QStringLiteral("Light"));
     m_autoChip->setChecked(Theme::instance().isDynamicColor());
+    refreshInputModeTile();
 
-    // Real battery readout if a battery exists under /sys/class/power_supply
+    // Real battery readout (Termux API on Android or /sys/class/power_supply on Linux)
     QString batText;
-    QDir psDir(QStringLiteral("/sys/class/power_supply"));
-    for (const QString &name : psDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-        QFile tf(psDir.filePath(name + QStringLiteral("/type")));
-        if (!tf.open(QIODevice::ReadOnly)) continue;
-        if (QString::fromUtf8(tf.readAll()).trimmed() != QLatin1String("Battery")) continue;
-        QFile cf(psDir.filePath(name + QStringLiteral("/capacity")));
-        QFile sf(psDir.filePath(name + QStringLiteral("/status")));
-        QString cap = cf.open(QIODevice::ReadOnly) ? QString::fromUtf8(cf.readAll()).trimmed() : QString();
-        QString st = sf.open(QIODevice::ReadOnly) ? QString::fromUtf8(sf.readAll()).trimmed() : QString();
-        if (!cap.isEmpty()) {
-            batText = QStringLiteral("· %1%%2").arg(cap, st == QLatin1String("Charging") ? QStringLiteral(" (Charging)") : QString());
-            break;
+    if (Platform::instance().isAndroid()) {
+        const QString ab = Platform::instance().androidBatterySummary();
+        if (!ab.isEmpty()) batText = QStringLiteral("· ") + ab;
+    }
+    if (batText.isEmpty()) {
+        QDir psDir(QStringLiteral("/sys/class/power_supply"));
+        for (const QString &name : psDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            QFile tf(psDir.filePath(name + QStringLiteral("/type")));
+            if (!tf.open(QIODevice::ReadOnly)) continue;
+            if (QString::fromUtf8(tf.readAll()).trimmed() != QLatin1String("Battery")) continue;
+            QFile cf(psDir.filePath(name + QStringLiteral("/capacity")));
+            QFile sf(psDir.filePath(name + QStringLiteral("/status")));
+            QString cap = cf.open(QIODevice::ReadOnly) ? QString::fromUtf8(cf.readAll()).trimmed() : QString();
+            QString st = sf.open(QIODevice::ReadOnly) ? QString::fromUtf8(sf.readAll()).trimmed() : QString();
+            if (!cap.isEmpty()) {
+                batText = QStringLiteral("· %1%%2").arg(cap, st == QLatin1String("Charging") ? QStringLiteral(" (Charging)") : QString());
+                break;
+            }
         }
     }
     if (!batText.isEmpty()) {
@@ -673,71 +811,59 @@ void QuickSettingsPanel::refreshSystemState() {
         m_batLbl->hide();
     }
 
-    // Instant in-process IPv4 + interface type lookup
-    QString foundIp;
-    bool isWifi = false;
-    for (const QNetworkInterface &iface : QNetworkInterface::allInterfaces()) {
-        if (iface.flags().testFlag(QNetworkInterface::IsLoopBack) ||
-            !iface.flags().testFlag(QNetworkInterface::IsUp))
-            continue;
-        for (const QNetworkAddressEntry &entry : iface.addressEntries()) {
-            if (entry.ip().protocol() == QAbstractSocket::IPv4Protocol) {
-                foundIp = entry.ip().toString();
-                isWifi = QDir(QStringLiteral("/sys/class/net/%1/wireless").arg(iface.name())).exists();
-                break;
+    if (m_netTile) {
+        QString foundIp;
+        bool isWifi = false;
+        for (const QNetworkInterface &iface : QNetworkInterface::allInterfaces()) {
+            if (iface.flags().testFlag(QNetworkInterface::IsLoopBack) ||
+                !iface.flags().testFlag(QNetworkInterface::IsUp))
+                continue;
+            for (const QNetworkAddressEntry &entry : iface.addressEntries()) {
+                if (entry.ip().protocol() == QAbstractSocket::IPv4Protocol) {
+                    foundIp = entry.ip().toString();
+                    isWifi = QDir(QStringLiteral("/sys/class/net/%1/wireless").arg(iface.name())).exists();
+                    break;
+                }
             }
+            if (!foundIp.isEmpty()) break;
         }
-        if (!foundIp.isEmpty()) break;
+        m_netTile->setActive(!foundIp.isEmpty());
+        m_netTile->setIconName(foundIp.isEmpty() ? QStringLiteral("network") : (isWifi ? QStringLiteral("wifi") : QStringLiteral("ethernet")));
+        m_netTile->setSubtitle(foundIp.isEmpty() ? QStringLiteral("Offline") : foundIp);
     }
-    m_netTile->setActive(!foundIp.isEmpty());
-    m_netTile->setIconName(foundIp.isEmpty() ? QStringLiteral("network") : (isWifi ? QStringLiteral("wifi") : QStringLiteral("ethernet")));
-    m_netTile->setSubtitle(foundIp.isEmpty() ? QStringLiteral("Offline") : foundIp);
-    m_updatingUi = false;
 
-    // Async ALSA volume query
-    auto *am = new QProcess(this);
-    connect(am, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, am](int, QProcess::ExitStatus) {
-        const QString out = QString::fromUtf8(am->readAllStandardOutput());
-        int vol = 75;
-        bool muted = false;
-        QRegularExpression rx(QStringLiteral("\\[(\\d+)%\\]"));
-        auto m = rx.match(out);
-        if (m.hasMatch()) vol = m.captured(1).toInt();
-        muted = out.contains(QStringLiteral("[off]"));
-        m_updatingUi = true;
-        m_muted = muted;
-        m_volSlider->setValue(vol);
-        m_volPct->setText(QString::number(vol) + '%');
-        m_muteBtn->setIconName(m_muted ? QStringLiteral("volume-mute") : QStringLiteral("volume"));
-        m_updatingUi = false;
-        am->deleteLater();
-    });
-    am->start(QStringLiteral("amixer"), {QStringLiteral("get"), QStringLiteral("Master")});
+    // Unified PulseAudio (Android/Termux) or ALSA (PC) volume readout
+    const AudioInfo aud = Platform::instance().queryAudio();
+    m_muted = aud.muted;
+    m_volSlider->setValue(qBound(0, aud.volumePercent, 100));
+    m_volPct->setText(QString::number(qBound(0, aud.volumePercent, 100)) + '%');
+    m_muteBtn->setIconName(m_muted ? QStringLiteral("volume-mute") : QStringLiteral("volume"));
+    m_updatingUi = false;
 
     refreshResolutions();
 }
 
-void QuickSettingsPanel::setAlsaVolume(int pct) {
-    QProcess::startDetached(QStringLiteral("amixer"), {QStringLiteral("-q"), QStringLiteral("sset"),
-                            QStringLiteral("Master"), QString::number(pct) + QStringLiteral("%"), QStringLiteral("unmute")});
+void QuickSettingsPanel::setSystemVolume(int pct) {
+    Platform::instance().setVolumePercent(pct);
     m_muted = false;
     m_muteBtn->setIconName(QStringLiteral("volume"));
 }
 
-void QuickSettingsPanel::toggleAlsaMute() {
+void QuickSettingsPanel::toggleSystemMute() {
     m_muted = !m_muted;
-    QProcess::startDetached(QStringLiteral("amixer"), {QStringLiteral("-q"), QStringLiteral("sset"),
-                            QStringLiteral("Master"), m_muted ? QStringLiteral("mute") : QStringLiteral("unmute")});
+    Platform::instance().toggleMute();
     m_muteBtn->setIconName(m_muted ? QStringLiteral("volume-mute") : QStringLiteral("volume"));
 }
 
 void QuickSettingsPanel::popupAt(const QRect &screenGeom) {
+    setFixedWidth(qMin(356, qMax(300, screenGeom.width() - 20)));
     refreshSystemState();
     adjustSize();
+    const int shelfH = Platform::instance().shelfHeight();
     QSettings ds(QDir::homePath() + QStringLiteral("/.config/velqi/desktop.conf"), QSettings::IniFormat);
     const bool topShelf = (ds.value(QStringLiteral("shelf_position"), QStringLiteral("bottom")).toString() == QLatin1String("top"));
-    const int px = qMax(screenGeom.x() + 8, screenGeom.x() + screenGeom.width() - width() - 12);
-    const int py = topShelf ? (screenGeom.y() + 60) : qMax(screenGeom.y() + 8, screenGeom.y() + screenGeom.height() - height() - 60);
+    const int px = qMax(screenGeom.x() + 8, screenGeom.x() + screenGeom.width() - width() - 10);
+    const int py = topShelf ? (screenGeom.y() + shelfH + 8) : qMax(screenGeom.y() + 8, screenGeom.y() + screenGeom.height() - height() - shelfH - 8);
     move(px, py);
     applyRoundedMask(this, 14);
     show();
@@ -978,49 +1104,54 @@ void ToastPopup::paintEvent(QPaintEvent *) {
 // ============================================================
 VelqiShelf::VelqiShelf(QWidget *parent)
     : QWidget(parent, Qt::Window | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint) {
-    setFixedHeight(52);
+    setFixedHeight(Platform::instance().shelfHeight());
 
-    auto *lay = new QHBoxLayout(this);
-    lay->setContentsMargins(10, 4, 10, 4);
-    lay->setSpacing(6);
+    m_rootLayout = new QHBoxLayout(this);
+    m_rootLayout->setContentsMargins(10, 4, 10, 4);
+    m_rootLayout->setSpacing(6);
 
     // Left: Minimalist Velqi V-mark launcher button + optional Workspace pills
-    m_launcherBtn = new IconButton(QStringLiteral("velqi-logo"), 38, 20, IconButton::Standard, this);
+    m_launcherBtn = new IconButton(QStringLiteral("velqi-logo"), Platform::instance().isTouchMode() ? 44 : 38, 20, IconButton::Standard, this);
     m_launcherBtn->setToolTip(QStringLiteral("Applications (Super)"));
     connect(m_launcherBtn, &QAbstractButton::clicked, this, &VelqiShelf::toggleLauncher);
-    lay->addWidget(m_launcherBtn);
+    m_rootLayout->addWidget(m_launcherBtn);
 
     m_wsHost = new QWidget(this);
     m_wsLayout = new QHBoxLayout(m_wsHost);
     m_wsLayout->setContentsMargins(2, 0, 2, 0);
     m_wsLayout->setSpacing(4);
-    lay->addWidget(m_wsHost);
+    m_rootLayout->addWidget(m_wsHost);
 
-    lay->addStretch(1);
+    m_rootLayout->addStretch(1);
 
     // Center: Pinned + Running Flat-Silhouette App Icons
     m_appsHost = new QWidget(this);
     m_appsLayout = new QHBoxLayout(m_appsHost);
     m_appsLayout->setContentsMargins(0, 0, 0, 0);
     m_appsLayout->setSpacing(5);
-    lay->addWidget(m_appsHost);
+    m_rootLayout->addWidget(m_appsHost);
 
-    lay->addStretch(1);
+    m_rootLayout->addStretch(1);
 
-    // Right: Restrained Integrated Status Cluster
+    // Right: Optional Touch/Android On-Screen Keyboard toggle + Restrained Status Cluster
+    m_oskBtn = new IconButton(QStringLiteral("keyboard"), Platform::instance().isTouchMode() ? 40 : 34, 17, IconButton::Standard, this);
+    m_oskBtn->setToolTip(QStringLiteral("Toggle On-Screen Keyboard"));
+    connect(m_oskBtn, &QAbstractButton::clicked, this, []() { Platform::instance().toggleVirtualKeyboard(); });
+    m_rootLayout->addWidget(m_oskBtn);
+
     m_dateBtn = new QPushButton(this);
     m_dateBtn->setCursor(Qt::PointingHandCursor);
     m_dateBtn->setFixedHeight(34);
     connect(m_dateBtn, &QPushButton::clicked, this, &VelqiShelf::toggleNotifications);
-    lay->addWidget(m_dateBtn);
+    m_rootLayout->addWidget(m_dateBtn);
 
     m_statusBtn = new QPushButton(this);
     m_statusBtn->setCursor(Qt::PointingHandCursor);
-    m_statusBtn->setMinimumWidth(108);
+    m_statusBtn->setMinimumWidth(84);
     m_statusBtn->setFixedHeight(34);
-    auto *slay = new QHBoxLayout(m_statusBtn);
-    slay->setContentsMargins(11, 0, 11, 0);
-    slay->setSpacing(7);
+    m_statusLayout = new QHBoxLayout(m_statusBtn);
+    m_statusLayout->setContentsMargins(10, 0, 10, 0);
+    m_statusLayout->setSpacing(6);
     m_netIcon = new QLabel(m_statusBtn);
     m_netIcon->setAttribute(Qt::WA_TransparentForMouseEvents);
     m_netIcon->setStyleSheet(QStringLiteral("background: transparent;"));
@@ -1030,17 +1161,17 @@ VelqiShelf::VelqiShelf(QWidget *parent)
     m_clockLbl = new QLabel(m_statusBtn);
     m_clockLbl->setAttribute(Qt::WA_TransparentForMouseEvents);
     m_clockLbl->setFont(Theme::instance().font(TypeRole::LabelLarge));
-    slay->addWidget(m_netIcon);
-    slay->addWidget(m_volIcon);
-    slay->addWidget(m_clockLbl);
+    m_statusLayout->addWidget(m_netIcon);
+    m_statusLayout->addWidget(m_volIcon);
+    m_statusLayout->addWidget(m_clockLbl);
     connect(m_statusBtn, &QPushButton::clicked, this, &VelqiShelf::toggleQuickSettings);
-    lay->addWidget(m_statusBtn);
+    m_rootLayout->addWidget(m_statusBtn);
 
     m_notifBtn = new QPushButton(this);
     m_notifBtn->setCursor(Qt::PointingHandCursor);
     m_notifBtn->setFixedSize(34, 34);
     connect(m_notifBtn, &QPushButton::clicked, this, &VelqiShelf::toggleNotifications);
-    lay->addWidget(m_notifBtn);
+    m_rootLayout->addWidget(m_notifBtn);
 
     // Event-driven X11 window list updates + low-frequency adaptive fallback poll
     m_debounceTimer.setSingleShot(true);
@@ -1068,18 +1199,38 @@ VelqiShelf::VelqiShelf(QWidget *parent)
         m_lastWsCount = -1;
         applyShelfStyle();
         updateClockText();
-        refreshWindows();
+        refreshWindows(true);
         refreshWorkspaces();
         update();
+    });
+    connect(&Platform::instance(), &Platform::inputModeChanged, this, [this](InputMode) {
+        applyInputMode();
+        if (QScreen *scr = QApplication::primaryScreen()) reposition(scr->geometry());
     });
     connect(&Performance::instance(), &Performance::changed, this, &VelqiShelf::applyPerformanceSettings);
 
     reloadDesktopConfig();
     applyPerformanceSettings();
+    applyInputMode();
     applyShelfStyle();
     updateClockText();
-    refreshWindows();
+    refreshWindows(true);
     refreshWorkspaces();
+}
+
+void VelqiShelf::applyInputMode() {
+    const auto &plat = Platform::instance();
+    const bool touch = plat.isTouchMode();
+    setFixedHeight(plat.shelfHeight());
+    m_launcherBtn->setButtonSize(touch ? 44 : 38, touch ? 22 : 20);
+    m_oskBtn->setButtonSize(touch ? 42 : 34, touch ? 19 : 16);
+    m_oskBtn->setVisible(plat.isAndroid() && (touch || plat.oskEnabled()));
+    const int ctlH = touch ? 42 : 34;
+    m_dateBtn->setFixedHeight(ctlH);
+    m_statusBtn->setFixedHeight(ctlH);
+    m_notifBtn->setFixedSize(ctlH, ctlH);
+    m_appsLayout->setSpacing(m_narrowPortrait ? 2 : (touch ? 8 : 5));
+    update();
 }
 
 void VelqiShelf::reloadDesktopConfig() {
@@ -1104,8 +1255,9 @@ void VelqiShelf::reloadDesktopConfig() {
     m_lastTimeStr.clear();
     m_lastWindows.clear();
     m_lastWsCount = -1;
+    applyInputMode();
     updateClockText();
-    refreshWindows();
+    refreshWindows(true);
     refreshWorkspaces();
     update();
 }
@@ -1115,9 +1267,35 @@ void VelqiShelf::applyPerformanceSettings() {
 }
 
 void VelqiShelf::reposition(const QRect &screenGeom) {
+    const bool compact = screenGeom.width() < 700;
+    const bool narrow = screenGeom.width() < 560;
+    const bool changedLayout = (compact != m_compactScreen) || (narrow != m_narrowPortrait);
+    m_compactScreen = compact;
+    m_narrowPortrait = narrow;
+
+    if (m_rootLayout) {
+        m_rootLayout->setContentsMargins(narrow ? 6 : 10, 4, narrow ? 6 : 10, 4);
+        m_rootLayout->setSpacing(narrow ? 4 : 6);
+    }
+    if (m_statusLayout) {
+        m_statusLayout->setContentsMargins(narrow ? 8 : 10, 0, narrow ? 8 : 10, 0);
+        m_statusLayout->setSpacing(narrow ? 4 : 6);
+    }
+    m_appsLayout->setSpacing(narrow ? 2 : (Platform::instance().isTouchMode() ? 8 : 5));
+
+    m_dateBtn->setVisible(!compact);
+    m_netIcon->setVisible(!compact && !Platform::instance().isAndroid());
+    m_volIcon->setVisible(!narrow);
+    m_wsHost->setVisible(!compact && X11Helper::desktopCount() > 1);
+    m_statusBtn->setMinimumWidth(narrow ? 56 : (compact ? 68 : 96));
+
     const int y = m_topEdge ? screenGeom.y() : (screenGeom.y() + screenGeom.height() - height());
+    setFixedWidth(screenGeom.width());
     setGeometry(screenGeom.x(), y, screenGeom.width(), height());
     X11Helper::setDockWindow(this, height(), screenGeom.x(), screenGeom.x() + screenGeom.width(), m_topEdge);
+    if (changedLayout) {
+        refreshWindows(true);
+    }
     update();
 }
 
@@ -1157,7 +1335,7 @@ void VelqiShelf::refreshWorkspaces() {
         if (it->widget()) it->widget()->deleteLater();
         delete it;
     }
-    m_wsHost->setVisible(count > 1);
+    m_wsHost->setVisible(!m_compactScreen && count > 1);
     if (count <= 1) return;
 
     const auto &p = Theme::instance().palette();
@@ -1178,9 +1356,9 @@ void VelqiShelf::refreshWorkspaces() {
     }
 }
 
-void VelqiShelf::refreshWindows() {
+void VelqiShelf::refreshWindows(bool force) {
     auto wins = X11Helper::listWindows();
-    bool same = (wins.size() == m_lastWindows.size());
+    bool same = !force && (wins.size() == m_lastWindows.size());
     if (same) {
         for (int i = 0; i < wins.size(); ++i) {
             if (wins[i].wid != m_lastWindows[i].wid || wins[i].active != m_lastWindows[i].active) {
@@ -1197,8 +1375,9 @@ void VelqiShelf::refreshWindows() {
     }
 
     struct AppDef { QString key; QString name; QString cmd; };
+    const QString browserCmd = Platform::instance().isAndroid() ? QStringLiteral("velqi-browser") : QStringLiteral("defaultbrowser");
     const QList<AppDef> catalog = {
-        {QStringLiteral("browser"),   QStringLiteral("Web Browser"),    QStringLiteral("defaultbrowser")},
+        {QStringLiteral("browser"),   QStringLiteral("Web Browser"),    browserCmd},
         {QStringLiteral("files"),     QStringLiteral("Files"),          QStringLiteral("velqi-files")},
         {QStringLiteral("terminal"),  QStringLiteral("Terminal"),       QStringLiteral("velqi-terminal")},
         {QStringLiteral("store"),     QStringLiteral("Velqi Store"),    QStringLiteral("velqi-store")},
@@ -1213,9 +1392,14 @@ void VelqiShelf::refreshWindows() {
         {QStringLiteral("settings"),  QStringLiteral("Settings"),       QStringLiteral("velqi-settings")}
     };
 
+    const int maxIcons = m_narrowPortrait ? 3 : (m_compactScreen ? 4 : 12);
+    const int overflowExtra = m_narrowPortrait ? 0 : (m_compactScreen ? 1 : 4);
+    int shownIcons = 0;
     QSet<uint64_t> matchedWids;
     for (const QString &pinKey : m_pinnedKeys) {
+        if (shownIcons >= maxIcons) break;
         const QString key = pinKey.trimmed();
+        if (Platform::instance().isAndroid() && key == QLatin1String("installer")) continue;
         AppDef def{key, key, QStringLiteral("velqi-") + key};
         for (const auto &c : catalog) {
             if (c.key == key) { def = c; break; }
@@ -1237,10 +1421,12 @@ void VelqiShelf::refreshWindows() {
             else launchCommand(cmd);
         });
         m_appsLayout->addWidget(btn);
+        ++shownIcons;
     }
 
     for (const auto &w : wins) {
         if (matchedWids.contains(w.wid)) continue;
+        if (shownIcons >= maxIcons + overflowExtra) break;
         QString key = keyForWindow(w);
         auto *btn = new ShelfAppButton(key, w.title, m_appsHost);
         btn->setRunningState(true, w.active);
@@ -1250,6 +1436,7 @@ void VelqiShelf::refreshWindows() {
             X11Helper::activateOrToggleWindow(wid, act);
         });
         m_appsLayout->addWidget(btn);
+        ++shownIcons;
     }
 }
 
@@ -1359,10 +1546,17 @@ NotificationCenter *ShellController::ensureNotifs() {
 
 void ShellController::start() {
     (void)Performance::instance();
+    (void)Platform::instance();
     Theme::instance().applyToApplication();
 
     m_canvas = new DesktopCanvas();
-    if (qEnvironmentVariableIsSet("VELQI_LIVE")) {
+    connect(m_canvas, &DesktopCanvas::openSettingsRequested, this, [](const QString &page) {
+        if (page.isEmpty()) launchCommand(QStringLiteral("velqi-settings"));
+        else QProcess::startDetached(QStringLiteral("velqi-settings"), {QStringLiteral("--page"), page});
+    });
+    connect(m_canvas, &DesktopCanvas::powerMenuRequested, this, &ShellController::showPowerMenu);
+
+    if (qEnvironmentVariableIsSet("VELQI_LIVE") && !Platform::instance().isAndroid()) {
         auto install = [] {
             if (!QProcess::startDetached(QStringLiteral("velqi-installer"), QStringList{}))
                 QMessageBox::warning(nullptr, QStringLiteral("Install Velqi OS"),
@@ -1419,17 +1613,19 @@ void ShellController::start() {
     });
 
     auto repositionAll = [this]() {
+        hidePopups();
         m_canvas->refreshGeometry();
         m_shelf->reposition(screenRect());
     };
     if (QScreen *scr = QApplication::primaryScreen())
         connect(scr, &QScreen::geometryChanged, this, repositionAll);
 
+    repositionAll();
     m_canvas->show();
     m_shelf->show();
     repositionAll();
 
-    connect(&m_ipc, &IpcServer::messageReceived, this, &ShellController::handleIpc);
+    connect(&m_ipc, &IpcServer::messageReceived, this, &ShellController::handleIpc, Qt::QueuedConnection);
     m_ipc.start();
 
     QTimer::singleShot(0, this, []() {
@@ -1443,7 +1639,8 @@ void ShellController::start() {
             prof.write(upStr);
             prof.write("\n");
         }
-        if (QFile::exists(QStringLiteral("/usr/sbin/velqi-deferred-init")) &&
+        if (!Platform::instance().isAndroid() &&
+            QFile::exists(QStringLiteral("/usr/sbin/velqi-deferred-init")) &&
             !QFile::exists(QStringLiteral("/run/velqi-deferred-started"))) {
             QProcess::startDetached(QStringLiteral("/usr/sbin/velqi-deferred-init"), {});
         }
@@ -1465,9 +1662,13 @@ void ShellController::triggerLock() {
 }
 
 void ShellController::showPowerMenu() {
+    if (m_powerMenuOpen) return;
+    m_powerMenuOpen = true;
     hidePopups();
     PowerMenuDialog dlg;
-    if (dlg.exec() == QDialog::Accepted) {
+    const int res = dlg.exec();
+    m_powerMenuOpen = false;
+    if (res == QDialog::Accepted) {
         const auto act = dlg.selectedAction();
         if (act == PowerMenuDialog::Lock) triggerLock();
         else PowerMenuDialog::executeAction(act);

@@ -4,6 +4,7 @@ add_executable(velqi-settings
     PagesAppearanceDesktop.cpp
     PagesHardwareNet.cpp
     PagesSystemUsers.cpp
+    PagesAndroid.cpp
     PageAbout.cpp
 )
 target_link_libraries(velqi-settings PRIVATE velqi)

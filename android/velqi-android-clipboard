@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# velqi-android-clipboard — Bidirectional Android <-> X11 clipboard bridge (requires termux-api + xclip)
+set -euo pipefail
+
+CMD="${1:-status}"
+STATE_DIR="${VELQI_STATE_DIR:-${HOME}/.local/share/velqi}"
+PID_FILE="${STATE_DIR}/clipboard.pid"
+mkdir -p "$STATE_DIR"
+
+has_bridge() {
+    command -v termux-clipboard-get >/dev/null 2>&1 &&
+    command -v termux-clipboard-set >/dev/null 2>&1 &&
+    command -v xclip >/dev/null 2>&1
+}
+
+case "$CMD" in
+    status)
+        if has_bridge; then
+            echo "available=true"
+            if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
+                echo "running=true"
+            else
+                echo "running=false"
+            fi
+        else
+            echo "available=false"
+            echo "detail=Install Termux:API app plus 'pkg install termux-api xclip' for automatic clipboard sync."
+        fi
+        ;;
+    pull)
+        has_bridge || exit 1
+        termux-clipboard-get 2>/dev/null | xclip -selection clipboard -i 2>/dev/null
+        ;;
+    push)
+        has_bridge || exit 1
+        xclip -selection clipboard -o 2>/dev/null | termux-clipboard-set 2>/dev/null
+        ;;
+    daemon)
+        has_bridge || exit 0
+        echo $$ > "$PID_FILE"
+        trap 'rm -f "$PID_FILE"; exit 0' INT TERM EXIT
+        last_and=""
+        last_x11=""
+        # Low-power 2.5s poll loop to avoid Android battery drain
+        while true; do
+            cur_x11="$(xclip -selection clipboard -o 2>/dev/null || true)"
+            if [ -n "$cur_x11" ] && [ "$cur_x11" != "$last_x11" ] && [ "$cur_x11" != "$last_and" ]; then
+                printf '%s' "$cur_x11" | termux-clipboard-set 2>/dev/null || true
+                last_x11="$cur_x11"
+                last_and="$cur_x11"
+            else
+                cur_and="$(termux-clipboard-get 2>/dev/null || true)"
+                if [ -n "$cur_and" ] && [ "$cur_and" != "$last_and" ] && [ "$cur_and" != "$last_x11" ]; then
+                    printf '%s' "$cur_and" | xclip -selection clipboard -i 2>/dev/null || true
+                    last_and="$cur_and"
+                    last_x11="$cur_and"
+                fi
+            fi
+            sleep 2.5
+        done
+        ;;
+    stop)
+        if [ -f "$PID_FILE" ]; then
+            kill "$(cat "$PID_FILE")" 2>/dev/null || true
+            rm -f "$PID_FILE"
+        fi
+        ;;
+    *)
+        echo "Usage: velqi-android-clipboard {status|pull|push|daemon|stop}" >&2
+        exit 1
+        ;;
+esac

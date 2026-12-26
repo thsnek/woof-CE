@@ -104,15 +104,23 @@ public:
 
 signals:
     void desktopClicked();
+    void openSettingsRequested(const QString &page);
+    void powerMenuRequested();
 
 protected:
     void paintEvent(QPaintEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void contextMenuEvent(QContextMenuEvent *event) override;
 
 private:
+    void showDesktopMenu(const QPoint &globalPos);
     QPixmap m_cachedBg;
     QSize m_cachedSize;
     QString m_loadedPath;
+    QTimer m_longPressTimer;
+    QPoint m_pressGlobal;
 };
 
 class AppLauncher : public QWidget {
@@ -136,6 +144,7 @@ private:
     void applyTheme();
 
     bool m_gamesOnly = false;
+    int m_cols = 6;
     SearchBar *m_search = nullptr;
     QWidget *m_gridContainer = nullptr;
     QGridLayout *m_grid = nullptr;
@@ -159,14 +168,17 @@ protected:
     void resizeEvent(QResizeEvent *event) override;
 
 private:
-    void setAlsaVolume(int pct);
-    void toggleAlsaMute();
+    void setSystemVolume(int pct);
+    void toggleSystemMute();
     void refreshResolutions();
+    void refreshInputModeTile();
 
     QuickFeatureTile *m_netTile = nullptr;
+    QuickFeatureTile *m_inputTile = nullptr;
     QuickFeatureTile *m_darkTile = nullptr;
     QuickFeatureTile *m_dndTile = nullptr;
     QuickFeatureTile *m_dispTile = nullptr;
+    QuickFeatureTile *m_oskTile = nullptr;
     QWidget *m_dispDrawer = nullptr;
     QComboBox *m_resCombo = nullptr;
     QLabel *m_batLbl = nullptr;
@@ -237,18 +249,22 @@ protected:
     void paintEvent(QPaintEvent *event) override;
 
 private:
-    void refreshWindows();
+    void refreshWindows(bool force = false);
     void refreshWorkspaces();
     void applyShelfStyle();
+    void applyInputMode();
     void updateClockText();
     void applyPerformanceSettings();
     QString keyForWindow(const XWindowInfo &w) const;
 
     IconButton *m_launcherBtn = nullptr;
+    QHBoxLayout *m_rootLayout = nullptr;
+    QHBoxLayout *m_statusLayout = nullptr;
     QWidget *m_wsHost = nullptr;
     QHBoxLayout *m_wsLayout = nullptr;
     QHBoxLayout *m_appsLayout = nullptr;
     QWidget *m_appsHost = nullptr;
+    IconButton *m_oskBtn = nullptr;
     QPushButton *m_dateBtn = nullptr;
     QPushButton *m_statusBtn = nullptr;
     QLabel *m_netIcon = nullptr;
@@ -261,6 +277,8 @@ private:
     QList<XWindowInfo> m_lastWindows;
     QStringList m_pinnedKeys;
     bool m_topEdge = false;
+    bool m_compactScreen = false;
+    bool m_narrowPortrait = false;
     bool m_use12Hour = false;
     int m_lastWsCount = -1;
     int m_lastWsCur = -1;
@@ -296,6 +314,7 @@ private:
     IpcServer m_ipc;
     int m_nextNotifId = 1;
     bool m_dnd = false;
+    bool m_powerMenuOpen = false;
 };
 
 } // namespace Velqi

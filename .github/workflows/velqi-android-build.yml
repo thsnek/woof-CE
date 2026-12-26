@@ -1,0 +1,55 @@
+name: Build Velqi Desktop Android (ARM64)
+
+on:
+  push:
+    branches: [velqi-android]
+    paths:
+      - 'velqi/**'
+      - 'android/**'
+      - 'scripts/build-velqi-android-arm64.sh'
+      - '.github/workflows/velqi-android-build.yml'
+  pull_request:
+    branches: [testing, main]
+    paths:
+      - 'velqi/**'
+      - 'android/**'
+      - 'scripts/build-velqi-android-arm64.sh'
+  workflow_dispatch:
+
+jobs:
+  build-android-arm64:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build & ARM64 cross-chroot dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            debootstrap qemu-user-static binfmt-support file jq \
+            cmake ninja-build g++ pkg-config \
+            qtbase5-dev libqt5svg5-dev libqt5x11extras5-dev libx11-dev libxext-dev
+
+      - name: Lint Android scripts & run host regression tests
+        run: |
+          for f in android/*.sh android/velqi-*; do
+            bash -n "$f"
+          done
+          cmake -S velqi -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DVELQI_TESTS=ON
+          cmake --build build-host -j"$(nproc)"
+          ctest --test-dir build-host --output-on-failure
+
+      - name: Build and verify ARM64 (aarch64) Android package
+        run: |
+          chmod +x scripts/build-velqi-android-arm64.sh
+          ./scripts/build-velqi-android-arm64.sh
+
+      - name: Upload ARM64 Android release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: velqi-desktop-android-0.2.1-arm64
+          path: |
+            out/velqi-desktop-android-0.2.1-arm64.tar.gz
+            out/velqi-desktop-android-0.2.1-arm64.tar.gz.sha256
+            out/velqi-desktop-android-manifest.json

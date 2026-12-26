@@ -76,5 +76,11 @@ if(VELQI_TESTS)
     target_link_libraries(velqi-theme-test PRIVATE velqi Qt5::Test)
     add_test(NAME theme COMMAND velqi-theme-test)
     set_tests_properties(theme PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    add_executable(velqi-android-platform-test tests/android_platform.cpp)
+    target_link_libraries(velqi-android-platform-test PRIVATE velqi Qt5::Test)
+    add_test(NAME android-platform COMMAND velqi-android-platform-test)
+    set_tests_properties(android-platform PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;VELQI_ANDROID=1")
+
     add_test(NAME session COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/session.sh)
 endif()

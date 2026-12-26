@@ -1,4 +1,5 @@
 #include "VelqiIcon.h"
+#include "VelqiPlatform.h"
 #include "VelqiTheme.h"
 #include "VelqiWidgets.h"
 #include "VelqiWindow.h"
@@ -201,19 +202,22 @@ private:
     }
 
     void refreshStatus() {
+        const bool android = Velqi::Platform::instance().isAndroid();
+        const QString bin = android ? QStringLiteral("velqi-android-update") : QStringLiteral("velqi-sysupdate");
         auto *p = new QProcess(this);
-        connect(p, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, p](int, QProcess::ExitStatus) {
+        connect(p, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, p, android](int, QProcess::ExitStatus) {
             QJsonObject o = QJsonDocument::fromJson(p->readAllStandardOutput()).object();
             if (!o.isEmpty()) {
-                const QString ver = o.value(QStringLiteral("version")).toString(QStringLiteral("0.1.0"));
+                const QString ver = o.value(QStringLiteral("version")).toString(QStringLiteral("0.2.1"));
                 m_activeSlot = o.value(QStringLiteral("active_slot")).toString(QStringLiteral("slot_a"));
-                m_headline->setText(QStringLiteral("Velqi OS is up to date"));
-                m_subline->setText(QStringLiteral("Version %1  ·  Stable release").arg(ver));
+                m_headline->setText(android ? QStringLiteral("Velqi Desktop is up to date") : QStringLiteral("Velqi OS is up to date"));
+                m_subline->setText(android ? QStringLiteral("Version %1  ·  Android Rootless Userspace").arg(ver)
+                                           : QStringLiteral("Version %1  ·  Stable release").arg(ver));
                 updateSlotVisuals();
             }
             p->deleteLater();
         });
-        p->start(QStringLiteral("velqi-sysupdate"), {QStringLiteral("status-json")});
+        p->start(bin, {QStringLiteral("status-json")});
     }
 
     void runTool(const QString &bin, const QStringList &args, std::function<void(int, const QString &)> done = nullptr) {
@@ -236,12 +240,14 @@ private:
     }
 
     void checkUpdates() {
-        runTool(QStringLiteral("velqi-sysupdate"), {QStringLiteral("check")}, [this](int code, const QString &out) {
+        const bool android = Velqi::Platform::instance().isAndroid();
+        const QString bin = android ? QStringLiteral("velqi-android-update") : QStringLiteral("velqi-sysupdate");
+        runTool(bin, {QStringLiteral("check")}, [this, android](int code, const QString &out) {
             if (code == 0 && out.contains(QStringLiteral("UPDATE_AVAILABLE"))) {
-                m_headline->setText(QStringLiteral("System update available"));
+                m_headline->setText(android ? QStringLiteral("Velqi Desktop update available") : QStringLiteral("System update available"));
                 m_applyBtn->setEnabled(true);
             } else if (code == 0) {
-                m_headline->setText(QStringLiteral("Velqi OS is up to date"));
+                m_headline->setText(android ? QStringLiteral("Velqi Desktop is up to date") : QStringLiteral("Velqi OS is up to date"));
                 m_applyBtn->setEnabled(false);
             }
             refreshStatus();
@@ -249,11 +255,15 @@ private:
     }
 
     void applySystemUpdate() {
+        const bool android = Velqi::Platform::instance().isAndroid();
         if (QMessageBox::question(this, QStringLiteral("Install Update"),
-                                  QStringLiteral("Download and stage the verified update onto the standby system partition?")) != QMessageBox::Yes)
+                                  android ? QStringLiteral("Create a userspace backup snapshot and update Velqi Desktop in-place? Your personal files will be preserved.")
+                                          : QStringLiteral("Download and stage the verified update onto the standby system partition?")) != QMessageBox::Yes)
             return;
-        runTool(QStringLiteral("velqi-sysupdate"), {QStringLiteral("apply")}, [this](int code, const QString &) {
-            if (code == 0) m_headline->setText(QStringLiteral("Update ready — restart to apply"));
+        const QString bin = android ? QStringLiteral("velqi-android-update") : QStringLiteral("velqi-sysupdate");
+        runTool(bin, {QStringLiteral("apply")}, [this, android](int code, const QString &) {
+            if (code == 0) m_headline->setText(android ? QStringLiteral("Update installed — restart Velqi Desktop")
+                                                       : QStringLiteral("Update ready — restart to apply"));
             refreshStatus();
         });
     }
@@ -263,11 +273,15 @@ private:
     }
 
     void rollbackSlot() {
-        if (QMessageBox::question(this, QStringLiteral("System Recovery"),
-                                  QStringLiteral("Switch default startup back to the previous system version?")) != QMessageBox::Yes)
+        const bool android = Velqi::Platform::instance().isAndroid();
+        if (QMessageBox::question(this, android ? QStringLiteral("Userspace Rollback") : QStringLiteral("System Recovery"),
+                                  android ? QStringLiteral("Restore the previous Velqi Desktop snapshot from ~/.local/share/velqi/backups/?")
+                                          : QStringLiteral("Switch default startup back to the previous system version?")) != QMessageBox::Yes)
             return;
-        runTool(QStringLiteral("velqi-sysupdate"), {QStringLiteral("rollback")}, [this](int code, const QString &) {
-            if (code == 0) m_headline->setText(QStringLiteral("Rollback prepared — restart to switch"));
+        const QString bin = android ? QStringLiteral("velqi-android-update") : QStringLiteral("velqi-sysupdate");
+        runTool(bin, {QStringLiteral("rollback")}, [this, android](int code, const QString &) {
+            if (code == 0) m_headline->setText(android ? QStringLiteral("Snapshot restored — restart Velqi Desktop")
+                                                       : QStringLiteral("Rollback prepared — restart to switch"));
             refreshStatus();
         });
     }
