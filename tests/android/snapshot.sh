@@ -16,7 +16,7 @@ done
 source <(sed '/^case "$CMD" in/,$d' android/velqi-android-update)
 create_snapshot
 printf '\177ELFchanged' > "$VELQI_PREFIX/lib/aarch64-linux-gnu/libvelqi.so"
-echo 0.2.2 > "$VELQI_PREFIX/share/velqi/version"
+echo 0.2.3 > "$VELQI_PREFIX/share/velqi/version"
 echo in_progress > "$STATE_DIR/update.state"
 cmd_rollback
 grep -qx keep "$HOME/notes"

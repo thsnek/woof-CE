@@ -116,7 +116,7 @@ class RuntimeInstaller(
                     connectTimeout = 15_000
                     readTimeout = 20_000
                     instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "VelqiDesktop-Android/0.2.2")
+                    setRequestProperty("User-Agent", "VelqiDesktop-Android/0.2.3")
                 }
                 try {
                     val code = conn.responseCode
@@ -362,7 +362,7 @@ class RuntimeInstaller(
             connectTimeout = 20_000
             readTimeout = 30_000
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "VelqiDesktop-Android/0.2.2")
+            setRequestProperty("User-Agent", "VelqiDesktop-Android/0.2.3")
             if (existingBytes > 0L) {
                 setRequestProperty("Range", "bytes=$existingBytes-")
             }

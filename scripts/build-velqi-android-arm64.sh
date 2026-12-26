@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # build-velqi-android-arm64.sh — Reproducible ARM64 (aarch64) Android Desktop release bundle builder
 # Produces:
-#   out/velqi-desktop-android-0.2.2-arm64.tar.gz (+ .sha256)
+#   out/velqi-desktop-android-0.2.3-arm64.tar.gz (+ .sha256)
 #   out/velqi-desktop-android-manifest.json
 # Works natively on ARM64 Linux or via Debian Bookworm ARM64 sysroot + qemu-aarch64-static on x86_64 hosts.
 set -euo pipefail
 
-VELQI_VERSION="0.2.2"
+VELQI_VERSION="0.2.3"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${VELQI_OUT_DIR:-${REPO_ROOT}/out}"
 SYSROOT="${VELQI_ARM64_SYSROOT:-/tmp/velqi-bookworm-arm64-sysroot}"
@@ -148,7 +148,7 @@ cat > "${OUT_DIR}/velqi-desktop-android-manifest.json" <<EOF
   "sha256": "${SHA256}",
   "elf_binaries_verified": ${ELF_COUNT},
   "built_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-  "release_notes": "Velqi Desktop 0.2.2 Android / Termux:X11 edition: native ARM64, Touch/Mouse live switching, Android Storage, PulseAudio integration, responsive portrait/landscape desktop."
+  "release_notes": "Velqi Desktop 0.2.3 Android / Termux:X11 edition: native ARM64, Touch/Mouse live switching, Android Storage, PulseAudio integration, responsive portrait/landscape desktop."
 }
 EOF
 

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# build-apk.sh — Reproducible builder for the standalone VelqiOS Desktop 0.2.2 ARM64 Android APK
+# build-apk.sh — Reproducible builder for the standalone VelqiOS Desktop 0.2.3 ARM64 Android APK
 # Outputs (when signing keystore is present):
-#   out/velqi-desktop-0.2.2-arm64.apk (+ .sha256)
+#   out/velqi-desktop-0.2.3-arm64.apk (+ .sha256)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${APP_ROOT}/.." && pwd)"
 OUT_DIR="${VELQI_OUT_DIR:-${REPO_ROOT}/out}"
-VELQI_VERSION="0.2.2"
+VELQI_VERSION="0.2.3"
 KEYSTORE_PATH="${VELQI_KEYSTORE_PATH:-}"
 # Published build 203 signer; a signed build with any other certificate
 # cannot update installed users in place and must never be released.

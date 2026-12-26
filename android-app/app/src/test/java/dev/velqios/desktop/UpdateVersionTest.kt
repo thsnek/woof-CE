@@ -43,10 +43,10 @@ class UpdateVersionTest {
     @Test
     fun versionOrdering() {
         assertTrue(newerVersion("0.2.10", "0.2.9"))
-        assertTrue(newerVersion("0.2.2", "0.2.1"))
-        assertTrue(newerVersion("0.2.2", ""))
-        assertFalse(newerVersion("0.2.2", "0.2.2"))
-        assertFalse(newerVersion("0.2.2", "0.3.0"))
-        assertFalse(newerVersion("0.2.2", "unknown"))
+        assertTrue(newerVersion("0.2.3", "0.2.1"))
+        assertTrue(newerVersion("0.2.3", ""))
+        assertFalse(newerVersion("0.2.3", "0.2.3"))
+        assertFalse(newerVersion("0.2.3", "0.3.0"))
+        assertFalse(newerVersion("0.2.3", "unknown"))
     }
 }
