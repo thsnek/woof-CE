@@ -24,6 +24,17 @@
 #include <QVBoxLayout>
 #include <cmath>
 
+class ClockPages final : public QStackedWidget {
+public:
+    using QStackedWidget::QStackedWidget;
+    QSize minimumSizeHint() const override {
+        return currentWidget() ? currentWidget()->minimumSizeHint() : QSize(0,0);
+    }
+    QSize sizeHint() const override {
+        return currentWidget() ? currentWidget()->sizeHint() : QSize(0,0);
+    }
+};
+
 class PrecisionAnalogClock : public QWidget {
     Q_OBJECT
 public:
@@ -39,7 +50,8 @@ protected:
         const auto &p = Velqi::Theme::instance().palette();
         const QTime t = QTime::currentTime();
 
-        const QPointF c(width() * 0.5, height() * 0.5);
+        pt.scale(width() / 224.0, height() / 224.0);
+        const QPointF c(112, 112);
         const qreal R = 98.0;
 
         // Clean circular precision dial with hairline bezel
@@ -137,7 +149,7 @@ public:
         auto *root = new QVBoxLayout(contentWidget());
         root->setContentsMargins(10, 12, 10, 12);
 
-        m_stack = new QStackedWidget(contentWidget());
+        m_stack = new ClockPages(contentWidget());
         m_stack->addWidget(buildClockTab());
         m_stack->addWidget(buildAlarmsTab());
         m_stack->addWidget(buildStopwatchTab());
@@ -146,6 +158,7 @@ public:
 
         connect(m_seg, &Velqi::SegmentedControl::currentChanged, this, [this](int idx) {
             m_stack->setCurrentIndex(idx);
+            m_stack->updateGeometry();
             updateTimerCadence();
             onTick();
         });
@@ -411,6 +424,8 @@ private:
         m_modes->setVisible(width()<440);
         m_seg->setVisible(width()>=440);
         m_face->setDirection(compact?QBoxLayout::TopToBottom:QBoxLayout::LeftToRight);
+        const int diameter = qBound(116, height()-154, 224);
+        m_analog->setFixedSize(diameter, diameter);
         m_analog->setVisible(!compact || height()>590);
         auto font=m_timeLbl->font();
         font.setPixelSize(compact?38:52);

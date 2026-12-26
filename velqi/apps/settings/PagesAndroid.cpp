@@ -111,6 +111,7 @@ QWidget *SettingsWindow::buildAndroidInputModePage() {
     dl->addWidget(devLbl);
     l->addWidget(devCard);
 
+    l->addStretch(1);
     return page;
 }
 
@@ -181,6 +182,7 @@ QWidget *SettingsWindow::buildAndroidDisplayPage() {
     nl->addWidget(nlbl);
     l->addWidget(noteCard);
 
+    l->addStretch(1);
     return page;
 }
 
@@ -255,6 +257,7 @@ QWidget *SettingsWindow::buildAndroidAudioPage() {
     l->addWidget(testRow);
     l->addWidget(diagOut);
 
+    l->addStretch(1);
     return page;
 }
 
@@ -313,6 +316,7 @@ QWidget *SettingsWindow::buildAndroidStoragePage() {
         l->addWidget(row);
     }
 
+    l->addStretch(1);
     return page;
 }
 
@@ -421,6 +425,7 @@ QWidget *SettingsWindow::buildAndroidSessionPage() {
     ml->addWidget(mlbl);
     l->addWidget(managedCard);
 
+    l->addStretch(1);
     return page;
 }
 
