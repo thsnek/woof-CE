@@ -65,7 +65,7 @@ object SessionManager {
     private val running = AtomicBoolean(false)
     private val userRequestedStop = AtomicBoolean(false)
     @Volatile private var prootProcess: Process? = null
-    private var supervisorThread: Thread? = null
+    @Volatile private var supervisorThread: Thread? = null
     private var audioBridge: AudioBridge? = null
     private var hostIpc: HostIpcServer? = null
     @Volatile private var displayBridge: DisplayBridge? = null
@@ -109,7 +109,7 @@ object SessionManager {
                     lastServerClip = text
                     runCatching {
                         val cm = appContext.getSystemService(ClipboardManager::class.java)
-                        cm?.setPrimaryClip(ClipData.newPlainText("Velqi Desktop", text))
+                        cm?.setPrimaryClip(ClipData.newPlainText("VelqiOS Desktop", text))
                     }
                 }
             })
@@ -129,8 +129,8 @@ object SessionManager {
     }
 
     fun startOrResume(width: Int, height: Int) {
-        desiredW = width.coerceIn(480, 2560) and 1.inv()
-        desiredH = height.coerceIn(480, 2560) and 1.inv()
+        desiredW = width.coerceIn(320, 4096) and 1.inv()
+        desiredH = height.coerceIn(320, 4096) and 1.inv()
         if (running.get()) {
             // Already running: just resize dynamically and reconnect display if needed
             val bridge = getDisplayBridge()
@@ -146,13 +146,16 @@ object SessionManager {
         VelqiSessionService.start(appContext, desiredW, desiredH)
     }
 
-    internal fun startSessionInternal(width: Int, height: Int) {
+    internal fun busy() = running.get() || supervisorThread?.isAlive==true
+    internal val updating = AtomicBoolean(false)
+    @Synchronized internal fun startSessionInternal(width: Int, height: Int) {
+        if (updating.get()) return
         if (!running.compareAndSet(false, true)) {
             appendLog("Session already active; skipping duplicate X11 start")
             return
         }
-        desiredW = width.coerceIn(480, 2560) and 1.inv()
-        desiredH = height.coerceIn(480, 2560) and 1.inv()
+        desiredW = width.coerceIn(320, 4096) and 1.inv()
+        desiredH = height.coerceIn(320, 4096) and 1.inv()
         userRequestedStop.set(false)
 
         val issues = RuntimeInstaller(appContext, paths, prefs).verifyInstallationIntegrity()
@@ -173,7 +176,7 @@ object SessionManager {
             statusDetail = "Starting ARM64 Linux runtime & X11 display...",
             startedAtMs = System.currentTimeMillis()
         )
-        appendLog("Launching Velqi Desktop (${desiredW}x${desiredH})...")
+        appendLog("Launching VelqiOS Desktop (${desiredW}x${desiredH})...")
 
         // Start Host IPC watcher
         hostIpc?.stop()
@@ -292,7 +295,7 @@ object SessionManager {
     fun stopSession() {
         userRequestedStop.set(true)
         running.set(false)
-        appendLog("Stopping Velqi Desktop session...")
+        appendLog("Stopping VelqiOS Desktop session...")
         runCatching { prootProcess?.destroy() }
         runCatching {
             val p = prootProcess
@@ -306,6 +309,11 @@ object SessionManager {
         _state.value = SessionUiState(phase = SessionPhase.STOPPED, statusDetail = "Desktop stopped")
         _events.tryEmit(HostUiEvent.SessionStopped)
         VelqiSessionService.stop(appContext)
+    }
+
+    suspend fun stopForMaintenance() = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        stopSession()
+        supervisorThread?.join(5000)
     }
 
     fun restartSession() {

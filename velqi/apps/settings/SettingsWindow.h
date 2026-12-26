@@ -29,11 +29,14 @@ QWidget *makePageTitle(const QString &title, const QString &subtitle, QWidget *p
 class SettingsWindow : public Velqi::Window {
     Q_OBJECT
 public:
-    explicit SettingsWindow(const QString &initialPage = QString());
+    explicit SettingsWindow(const QString &initialPage = QString(), bool startInNav = false);
     void openPage(const QString &id);
+    void showCategoryList();
 
 protected:
     void onResponsiveChanged(bool compact) override;
+    void resizeEvent(QResizeEvent *e) override;
+    void showEvent(QShowEvent *e) override;
 
 private:
     struct PageDef {
@@ -50,6 +53,9 @@ private:
     void addCategory(const QString &id, const QString &icon, const QString &label,
                      const QString &keywords, std::function<QWidget *()> builder);
     void filterNav(const QString &query);
+    int computeNavWidth() const;
+    bool isNarrowMode() const;
+    void updateResponsiveLayout();
 
     // Modular page builders
     QWidget *buildAppearancePage();
@@ -83,12 +89,19 @@ private:
 
     QList<PageDef> m_pages;
     QMap<QString, int> m_pageIndex;
+    QWidget *m_detailHost = nullptr;
+    QWidget *m_compactBar = nullptr;
+    Velqi::Button *m_compactBackBtn = nullptr;
+    QLabel *m_compactTitle = nullptr;
     QStackedWidget *m_stack = nullptr;
     QWidget *m_navHost = nullptr;
     QWidget *m_navDiv = nullptr;
     Velqi::IconButton *m_menuBtn = nullptr;
     QVBoxLayout *m_navLayout = nullptr;
     Velqi::SearchBar *m_navSearch = nullptr;
+    bool m_compactShowingNav = false;
+    bool m_startInNav = false;
+    int m_currentPageIdx = 0;
 };
 
 } // namespace VelqiSettings

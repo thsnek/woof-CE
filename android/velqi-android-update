@@ -1,144 +1,316 @@
 #!/usr/bin/env bash
-# velqi-android-update — Rootless userspace update, snapshot backup, rollback, and repair for Velqi Desktop on Android
-# Note: Does NOT touch physical disk A/B partitions (not applicable on rootless Android).
+# velqi-android-update — Rootless userspace OTA update, snapshot backup, rollback, and repair for Velqi Desktop on Android.
+# Handles standalone-apk and termux-proot internally without exposing runtime jargon to users.
 set -euo pipefail
 
 STATE_DIR="${VELQI_STATE_DIR:-${HOME}/.local/share/velqi}"
 BACKUP_DIR="${STATE_DIR}/backups"
 CONF_DIR="${HOME}/.config/velqi"
 PREFIX_DIR="${VELQI_PREFIX:-${PREFIX:-/usr}}"
-REPO_RAW="${VELQI_ANDROID_RELEASE_URL:-https://github.com/thsnek/woof-CE/releases/latest/download}"
+source "$PREFIX_DIR/share/velqi/ota.sh"
 VERSION_FILE="${PREFIX_DIR}/share/velqi/version"
-CURRENT_VER="$(cat "$VERSION_FILE" 2>/dev/null || cat /etc/velqi/version 2>/dev/null || echo '0.2.1')"
+ETC_VERSION_FILE="${VELQI_ETC_VERSION_FILE:-/etc/velqi/version}"
+RUNTIME_MODE="${VELQI_RUNTIME:-termux-proot}"
+ARCH_NAME="${VELQI_ARCH:-$(uname -m)}"
 CMD="${1:-status-json}"
 
 mkdir -p "$STATE_DIR" "$BACKUP_DIR"
 
-cmd_status_json() {
-    local snaps=0 last_snap="none"
-    if [ -d "$BACKUP_DIR" ]; then
-        snaps="$(find "$BACKUP_DIR" -maxdepth 1 -name 'velqi-snapshot-*.tar.gz' 2>/dev/null | wc -l)"
-        last_snap="$(ls -1t "$BACKUP_DIR"/velqi-snapshot-*.tar.gz 2>/dev/null | head -n1 | xargs -r basename || echo none)"
+current_version() {
+    if [ -f "$VERSION_FILE" ]; then
+        tr -d '[:space:]' < "$VERSION_FILE"
+    elif [ -f "$ETC_VERSION_FILE" ]; then
+        tr -d '[:space:]' < "$ETC_VERSION_FILE"
+    else
+        echo "0.2.1"
     fi
-    cat <<EOF
-{
-  "version": "${CURRENT_VER}",
-  "channel": "android-arm64",
-  "active_slot": "slot_a",
-  "runtime": "${VELQI_RUNTIME:-termux-proot}",
-  "snapshots": ${snaps},
-  "latest_snapshot": "${last_snap}"
 }
-EOF
+
+CURRENT_VER="$(current_version)"
+
+resolve_target() {
+    case "$ARCH_NAME" in
+        aarch64|arm64) ;;
+        *)
+            echo "Unsupported architecture '${ARCH_NAME}' for Velqi Desktop Android updates (requires ARM64)." >&2
+            return 1
+            ;;
+    esac
+    case "$RUNTIME_MODE" in
+        standalone-apk)
+            echo "standalone-arm64"
+            ;;
+        termux-proot)
+            echo "termux-arm64"
+            ;;
+        termux-native)
+            echo "In-app automatic updates are supported on the standard Android and Termux PRoot runtimes. To update a custom native Termux build, re-run install-velqi-android.sh --runtime native." >&2
+            return 1
+            ;;
+        *)
+            echo "termux-arm64"
+            ;;
+    esac
+}
+
+overlay_field() {
+    local file="$1" field="$2"
+    jq -er --arg f "$field" '(.desktop_overlay[$f] // .artifacts.overlay[$f])' "$file"
+}
+
+is_valid_elf_file() {
+    local f="$1"
+    [ -f "$f" ] && [ -s "$f" ] && [ "$(head -c 4 "$f" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = "7f454c46" ]
+}
+
+verify_core_files() {
+    local quiet="${1:-0}"
+    local bad=0
+    local bin
+    for bin in velqi-shell velqi-settings velqi-files velqi-terminal velqi-store velqi-sysmon velqi-updates; do
+        local p="${PREFIX_DIR}/bin/${bin}"
+        if [ -x "$p" ] && is_valid_elf_file "$p"; then
+            [ "$quiet" -eq 0 ] && echo "  [OK] ${bin}"
+        elif [ ! -e "$p" ]; then
+            [ "$quiet" -eq 0 ] && echo "  [MISSING] ${bin}"
+            bad=$((bad + 1))
+        else
+            [ "$quiet" -eq 0 ] && echo "  [CORRUPTED] ${bin}"
+            bad=$((bad + 1))
+        fi
+    done
+
+    local lib_ok=0
+    for lib in "${PREFIX_DIR}/lib/libvelqi.so" "${PREFIX_DIR}/lib/aarch64-linux-gnu/libvelqi.so"; do
+        if is_valid_elf_file "$lib"; then
+            lib_ok=1
+            [ "$quiet" -eq 0 ] && echo "  [OK] $(basename "$lib")"
+            break
+        fi
+    done
+    if [ "$lib_ok" -eq 0 ]; then
+        [ "$quiet" -eq 0 ] && echo "  [MISSING/CORRUPTED] libvelqi.so"
+        bad=$((bad + 1))
+    fi
+
+    for meta in "share/velqi/ota.pem" "share/velqi/ota.sh" "share/velqi/version"; do
+        if [ -s "${PREFIX_DIR}/${meta}" ]; then
+            [ "$quiet" -eq 0 ] && echo "  [OK] ${meta}"
+        else
+            [ "$quiet" -eq 0 ] && echo "  [MISSING] ${meta}"
+            bad=$((bad + 1))
+        fi
+    done
+    return "$bad"
+}
+
+cmd_status_json() {
+    local snaps=0 last_snap="none" has_rb="false" last_checked=""
+    CURRENT_VER="$(current_version)"
+    if [ -d "$BACKUP_DIR" ]; then
+        snaps="$(find "$BACKUP_DIR" -maxdepth 1 -name 'velqi-snapshot-*.tar.gz' 2>/dev/null | wc -l | tr -d ' ')"
+        last_snap="$(ls -1t "$BACKUP_DIR"/velqi-snapshot-*.tar.gz 2>/dev/null | head -n1 | xargs -r basename || echo none)"
+        [ -z "$last_snap" ] && last_snap="none"
+        [ "$snaps" -gt 0 ] && has_rb="true"
+    fi
+    [ -f "$STATE_DIR/channel.json.checked" ] && last_checked="$(cat "$STATE_DIR/channel.json.checked" 2>/dev/null || true)"
+    jq -n \
+        --arg version "$CURRENT_VER" \
+        --arg channel "$ota_channel" \
+        --arg runtime "$RUNTIME_MODE" \
+        --argjson snapshots "${snaps:-0}" \
+        --arg latest_snapshot "$last_snap" \
+        --argjson has_rollback "$has_rb" \
+        --arg last_checked "$last_checked" \
+        --arg history "$(tail -n 5 "$STATE_DIR/history" 2>/dev/null || true)" \
+        '{version: $version, channel: $channel, runtime: $runtime, snapshots: $snapshots, latest_snapshot: $latest_snapshot, has_rollback: $has_rollback, last_checked: $last_checked, history: $history}'
 }
 
 cmd_check() {
-    echo "[velqi-android-update] Current Velqi Desktop version: ${CURRENT_VER} (Android ARM64 userspace)"
-    local manifest_url="${REPO_RAW}/velqi-desktop-android-manifest.json"
-    local tmp
-    tmp="$(mktemp)"
-    trap 'rm -f "$tmp"' RETURN
-    if curl -fsSL --connect-timeout 10 "$manifest_url" -o "$tmp" 2>/dev/null; then
-        local remote_ver notes
-        remote_ver="$(jq -r '.version // empty' "$tmp" 2>/dev/null || true)"
-        notes="$(jq -r '.release_notes // "No release notes provided."' "$tmp" 2>/dev/null || true)"
-        if [ -n "$remote_ver" ] && [ "$remote_ver" != "$CURRENT_VER" ]; then
-            echo "UPDATE_AVAILABLE=${remote_ver}"
-            echo "Release Notes: ${notes}"
-        else
-            echo "[velqi-android-update] Velqi Desktop ${CURRENT_VER} is up to date."
-        fi
+    local target next sz notes src apk_ver apk_code cur_apk_code
+    CURRENT_VER="$(current_version)"
+    target="$(resolve_target)"
+    ota_fetch "$target" "$STATE_DIR/channel.json"
+    next="$(overlay_field "$STATE_DIR/channel.json" version 2>/dev/null || jq -er .version "$STATE_DIR/channel.json")"
+    sz="$(overlay_field "$STATE_DIR/channel.json" size_bytes)"
+    notes="$(jq -r '.release_notes // ""' "$STATE_DIR/channel.json")"
+    src="$(cat "$STATE_DIR/channel.json.source" 2>/dev/null || echo 'https://velqios.dev')"
+
+    echo "CURRENT_VERSION=${CURRENT_VER}"
+    echo "AVAILABLE_VERSION=${next}"
+    echo "DOWNLOAD_SIZE=${sz}"
+    echo "MANIFEST_SOURCE=${src}"
+    [ -n "$notes" ] && echo "RELEASE_NOTES=${notes}"
+
+    if ota_newer "$CURRENT_VER" "$next"; then
+        echo "UPDATE_AVAILABLE=${next}"
     else
-        echo "[velqi-android-update] Remote release feed unreachable (offline or pre-release build). Local version: ${CURRENT_VER}."
+        echo "UP_TO_DATE"
+    fi
+
+    if [ "$RUNTIME_MODE" = "standalone-apk" ]; then
+        apk_ver="$(jq -r '.apk.version // ""' "$STATE_DIR/channel.json")"
+        apk_code="$(jq -r '.apk.version_code // 0' "$STATE_DIR/channel.json")"
+        cur_apk_code="${VELQI_APK_VERSION_CODE:-0}"
+        if [ "$cur_apk_code" -gt 0 ] 2>/dev/null && [ "$apk_code" -gt "$cur_apk_code" ] 2>/dev/null; then
+            echo "APK_UPDATE_AVAILABLE=${apk_ver} (build ${apk_code})"
+        fi
     fi
 }
 
 create_snapshot() {
     local ts snap
+    CURRENT_VER="$(current_version)"
     ts="$(date -u +%Y%m%d-%H%M%S)"
     snap="${BACKUP_DIR}/velqi-snapshot-${CURRENT_VER}-${ts}.tar.gz"
     echo "[velqi-android-update] Creating pre-update userspace snapshot: $(basename "$snap")..."
-    local items=()
-    for p in bin/velqi-* lib/libvelqi.so share/velqi; do
-        [ -e "${PREFIX_DIR}/${p}" ] && items+=("$p")
-    done
-    if [ "${#items[@]}" -gt 0 ]; then
-        tar -czf "$snap" -C "$PREFIX_DIR" "${items[@]}" 2>/dev/null || true
-    fi
-    # Keep last 3 snapshots to conserve Android storage
+    (
+        cd "$PREFIX_DIR"
+        shopt -s nullglob
+        local -a files=(bin/velqi-* lib/libvelqi.so* lib/aarch64-linux-gnu/libvelqi.so* share/velqi share/applications/velqi*.desktop share/themes/Velqi*)
+        if [ "${#files[@]}" -eq 0 ]; then
+            echo "[velqi-android-update] No Velqi desktop files found in ${PREFIX_DIR} to snapshot." >&2
+            exit 1
+        fi
+        tar -czf "$snap.part" "${files[@]}"
+    )
+    tar -tzf "$snap.part" >/dev/null
+    mv "$snap.part" "$snap"
+    # Keep last 3 verified snapshots to conserve Android storage
     ls -1t "${BACKUP_DIR}"/velqi-snapshot-*.tar.gz 2>/dev/null | tail -n +4 | xargs -r rm -f
 }
 
-cmd_apply() {
-    local tarball="${2:-}"
-    local tmpdir
-    tmpdir="$(mktemp -d)"
-    trap 'rm -rf "$tmpdir"' RETURN
-
-    echo "in_progress" > "${STATE_DIR}/update.state"
-    create_snapshot
-
-    if [ -n "$tarball" ] && [ -f "$tarball" ]; then
-        echo "[velqi-android-update] Applying local ARM64 bundle: $tarball"
-        cp "$tarball" "${tmpdir}/bundle.tar.gz"
-    else
-        local url="${REPO_RAW}/velqi-desktop-android-arm64.tar.gz"
-        local sha_url="${url}.sha256"
-        echo "[velqi-android-update] Downloading ${url}..."
-        curl -fL --progress-bar "$url" -o "${tmpdir}/bundle.tar.gz"
-        if curl -fsSL "$sha_url" -o "${tmpdir}/bundle.tar.gz.sha256" 2>/dev/null; then
-            local expected actual
-            expected="$(awk '{print $1}' "${tmpdir}/bundle.tar.gz.sha256")"
-            actual="$(sha256sum "${tmpdir}/bundle.tar.gz" | awk '{print $1}')"
-            if [ "$expected" != "$actual" ]; then
-                echo "[velqi-android-update] ERROR: SHA-256 verification failed!" >&2
-                echo "failed" > "${STATE_DIR}/update.state"
-                return 1
-            fi
-            echo "[velqi-android-update] SHA-256 checksum verified OK."
-        fi
+install_verified_overlay() {
+    local archive="$1" target_ver="$2"
+    tar -tzf "$archive" >/dev/null
+    echo in_progress > "$STATE_DIR/update.state"
+    tar --no-overwrite-dir -xzf "$archive" -C "$PREFIX_DIR" --strip-components=1
+    mkdir -p "${PREFIX_DIR}/share/velqi"
+    printf '%s\n' "$target_ver" > "$VERSION_FILE"
+    if [ -w "$(dirname "$ETC_VERSION_FILE")" ] || [ -w "$ETC_VERSION_FILE" ]; then
+        printf '%s\n' "$target_ver" > "$ETC_VERSION_FILE" 2>/dev/null || true
     fi
-
-    tar -xzf "${tmpdir}/bundle.tar.gz" -C "$PREFIX_DIR" --strip-components=1
     command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "${PREFIX_DIR}/share/applications" 2>/dev/null || true
     command -v ldconfig >/dev/null 2>&1 && ldconfig 2>/dev/null || true
     rm -f "${STATE_DIR}/update.state"
-    echo "[velqi-android-update] Update complete! Personal files in ${HOME} were preserved. Restart Velqi Desktop to use the new version."
+}
+
+cmd_apply() {
+    local force=0
+    if [ "${2:-}" = "--force" ]; then force=1; fi
+
+    echo "PROGRESS:5:Checking signed update metadata..."
+    cmd_check
+    local next url sha file
+    CURRENT_VER="$(current_version)"
+    next="$(overlay_field "$STATE_DIR/channel.json" version 2>/dev/null || jq -er .version "$STATE_DIR/channel.json")"
+    if [ "$force" -eq 0 ] && ! ota_newer "$CURRENT_VER" "$next"; then
+        echo "PROGRESS:100:Velqi Desktop ${CURRENT_VER} is already up to date."
+        return 0
+    fi
+
+    url="$(overlay_field "$STATE_DIR/channel.json" url)"
+    sha="$(overlay_field "$STATE_DIR/channel.json" sha256)"
+    file="$STATE_DIR/velqi-overlay-${next}.tar.gz"
+
+    echo "PROGRESS:20:Downloading verified Velqi Desktop ${next}..."
+    ota_download "$url" "$sha" "$file"
+    echo "PROGRESS:55:Verifying archive and creating rollback snapshot..."
+    tar -tzf "$file" >/dev/null
+    create_snapshot
+
+    echo "PROGRESS:75:Installing Velqi Desktop ${next}..."
+    if ! install_verified_overlay "$file" "$next"; then
+        echo "[velqi-android-update] Extraction failed — rolling back automatically..." >&2
+        rm -f "$file"
+        cmd_rollback || true
+        return 1
+    fi
+
+    if ! verify_core_files 1; then
+        echo "[velqi-android-update] Post-update integrity check failed — rolling back automatically..." >&2
+        rm -f "$file"
+        cmd_rollback || true
+        return 1
+    fi
+
+    rm -f "$file"
+    echo "$(date -u +%FT%TZ) installed ${next} (from ${CURRENT_VER})" >> "$STATE_DIR/history"
+    echo "PROGRESS:100:Update complete (v${next})."
+    echo "[velqi-android-update] Update complete (v${next})! Personal files in ${HOME} were preserved. Restart Velqi Desktop to activate."
 }
 
 cmd_rollback() {
-    local latest
+    local latest restored_ver
     latest="$(ls -1t "${BACKUP_DIR}"/velqi-snapshot-*.tar.gz 2>/dev/null | head -n1 || true)"
     if [ -z "$latest" ] || [ ! -f "$latest" ]; then
-        echo "[velqi-android-update] No previous userspace snapshot found in ${BACKUP_DIR}." >&2
+        echo "[velqi-android-update] No previous userspace snapshot is available for rollback." >&2
         return 1
     fi
+    echo "PROGRESS:20:Verifying snapshot integrity..."
+    if ! tar -tzf "$latest" >/dev/null 2>&1; then
+        echo "[velqi-android-update] Snapshot archive $(basename "$latest") is corrupted and cannot be restored." >&2
+        return 1
+    fi
+    echo "PROGRESS:60:Restoring snapshot $(basename "$latest")..."
     echo "[velqi-android-update] Restoring userspace snapshot: $(basename "$latest")..."
-    tar -xzf "$latest" -C "$PREFIX_DIR"
+    tar --no-overwrite-dir -xzf "$latest" -C "$PREFIX_DIR" || return 1
     rm -f "${STATE_DIR}/update.state"
-    echo "[velqi-android-update] Rollback complete. Restart Velqi Desktop to activate."
+    restored_ver="$(current_version)"
+    if [ -w "$(dirname "$ETC_VERSION_FILE")" ] || [ -w "$ETC_VERSION_FILE" ]; then
+        printf '%s\n' "$restored_ver" > "$ETC_VERSION_FILE" 2>/dev/null || true
+    fi
+    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "${PREFIX_DIR}/share/applications" 2>/dev/null || true
+    command -v ldconfig >/dev/null 2>&1 && ldconfig 2>/dev/null || true
+    echo "$(date -u +%FT%TZ) rollback $(basename "$latest") -> ${restored_ver}" >> "$STATE_DIR/history"
+    echo "RESTORED_VERSION=${restored_ver}"
+    echo "PROGRESS:100:Restored version ${restored_ver}."
+    echo "[velqi-android-update] Rollback complete (restored v${restored_ver}). Personal files in ${HOME} were preserved."
 }
 
 cmd_repair() {
+    echo "PROGRESS:10:Verifying Velqi Desktop installation integrity..."
     echo "[velqi-android-update] Verifying Velqi Desktop installation..."
     if [ -f "${STATE_DIR}/update.state" ]; then
         echo "[velqi-android-update] Detected interrupted update — attempting automatic snapshot recovery..."
-        cmd_rollback || rm -f "${STATE_DIR}/update.state"
-    fi
-    mkdir -p "$CONF_DIR" "${HOME}/Documents" "${HOME}/Downloads" "${HOME}/Pictures" "${HOME}/Notes"
-    local missing=0
-    for b in velqi-shell velqi-settings velqi-files velqi-terminal velqi-store; do
-        if command -v "$b" >/dev/null 2>&1; then
-            echo "  [OK] $b"
-        else
-            echo "  [MISSING] $b"
-            missing=$((missing + 1))
+        if ! cmd_rollback; then
+            rm -f "${STATE_DIR}/update.state"
         fi
-    done
-    if [ "$missing" -eq 0 ]; then
-        echo "[velqi-android-update] Installation integrity verified (0 missing core binaries)."
+    fi
+
+    mkdir -p "$CONF_DIR" "${HOME}/Documents" "${HOME}/Downloads" "${HOME}/Pictures" "${HOME}/Notes"
+
+    if verify_core_files 0; then
+        echo "PROGRESS:100:Installation verified intact."
+        echo "[velqi-android-update] Installation integrity verified (0 missing or corrupted components)."
+        return 0
+    fi
+
+    echo "[velqi-android-update] Missing or corrupted components detected — repairing from signed release assets..."
+    echo "PROGRESS:30:Fetching signed release metadata for repair..."
+    local target next url sha file
+    target="$(resolve_target)"
+    ota_fetch "$target" "$STATE_DIR/channel.json"
+    next="$(overlay_field "$STATE_DIR/channel.json" version 2>/dev/null || jq -er .version "$STATE_DIR/channel.json")"
+    url="$(overlay_field "$STATE_DIR/channel.json" url)"
+    sha="$(overlay_field "$STATE_DIR/channel.json" sha256)"
+    file="$STATE_DIR/velqi-repair-${next}.tar.gz"
+
+    echo "PROGRESS:50:Downloading verified release bundle (v${next})..."
+    ota_download "$url" "$sha" "$file"
+    echo "PROGRESS:75:Restoring verified desktop components..."
+    install_verified_overlay "$file" "$next"
+    rm -f "$file"
+
+    echo "PROGRESS:90:Re-verifying repaired components..."
+    if verify_core_files 0; then
+        echo "$(date -u +%FT%TZ) repaired to ${next}" >> "$STATE_DIR/history"
+        echo "REPAIRED_VERSION=${next}"
+        echo "PROGRESS:100:Repair complete."
+        echo "[velqi-android-update] Repair complete! All core components restored to v${next}. Personal files in ${HOME} were preserved."
+        return 0
     else
-        echo "[velqi-android-update] ${missing} binary(ies) missing. Re-run install-velqi-android.sh --repair." >&2
+        echo "[velqi-android-update] Repair could not restore all required components." >&2
         return 1
     fi
 }
@@ -150,7 +322,7 @@ case "$CMD" in
     rollback)    cmd_rollback ;;
     repair)      cmd_repair ;;
     *)
-        echo "Usage: velqi-android-update {status-json|check|apply [bundle.tar.gz]|rollback|repair}" >&2
+        echo "Usage: velqi-android-update {status-json|check|apply [--force]|rollback|repair}" >&2
         exit 1
         ;;
 esac

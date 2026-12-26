@@ -9,7 +9,7 @@
         android:shortcutDisabledMessage="@string/shortcut_app_settings_short">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="dev.velqios.desktop"
+            android:targetPackage="dev.velqios.desktop.mobile"
             android:targetClass="dev.velqios.desktop.ui.settings.AppSettingsActivity" />
     </shortcut>
 </shortcuts>

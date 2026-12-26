@@ -9,6 +9,7 @@
 #include <QCheckBox>
 #include <QDialog>
 #include <QGridLayout>
+#include <QResizeEvent>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -88,14 +89,19 @@ public:
         refreshBtn->setMinimumHeight(30);
         connect(refreshBtn, &QAbstractButton::clicked, this, &StoreWindow::refreshCatalog);
 
-        headerExtraLayout()->addStretch(1);
-        headerExtraLayout()->addWidget(m_search);
-        headerExtraLayout()->addStretch(1);
-        headerExtraLayout()->addWidget(m_updateAllBtn);
-        headerExtraLayout()->addWidget(repoBtn);
-        headerExtraLayout()->addWidget(refreshBtn);
-
         auto *root = new QVBoxLayout(contentWidget());
+        auto *actions = headerExtraLayout();
+        if (Velqi::Platform::instance().isAndroid()) {
+            actions = new QHBoxLayout;
+            m_search->setMinimumWidth(0);
+            m_search->setMaximumWidth(QWIDGETSIZE_MAX);
+            root->addWidget(m_search);
+            root->addLayout(actions);
+        } else actions->addWidget(m_search);
+        actions->addStretch();
+        actions->addWidget(m_updateAllBtn);
+        actions->addWidget(repoBtn);
+        actions->addWidget(refreshBtn);
         root->setContentsMargins(16, 10, 16, 10);
         root->setSpacing(12);
 
@@ -157,7 +163,15 @@ public:
             catRow->addWidget(ch);
         }
         catRow->addStretch(1);
-        root->addLayout(catRow);
+        auto *strip = new QScrollArea(contentWidget());
+        auto *filters = new QWidget;
+        filters->setLayout(catRow);
+        strip->setWidget(filters);
+        strip->setWidgetResizable(true);
+        strip->setFixedHeight(filters->sizeHint().height()+16);
+        strip->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        Velqi::Platform::installTouchScroll(strip);
+        root->addWidget(strip);
 
         auto *scroll = new QScrollArea(contentWidget());
         scroll->setWidgetResizable(true);
@@ -404,6 +418,11 @@ private:
         dialog.exec();
     }
 
+    void resizeEvent(QResizeEvent *event) override {
+        Velqi::Window::resizeEvent(event);
+        if ((event->oldSize().width() < 770) != (width() < 770)) renderCatalog();
+    }
+
     void renderCatalog() {
         while (QLayoutItem *it = m_catalogLay->takeAt(0)) {
             if (it->widget()) it->widget()->deleteLater();
@@ -477,7 +496,7 @@ private:
 
             grid->addWidget(card, row, col);
             ++shown;
-            if (++col >= 2) { col = 0; ++row; }
+            if (++col >= (width() < 770 ? 1 : 2)) { col = 0; ++row; }
         }
 
         if (shown == 0) {

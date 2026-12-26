@@ -15,6 +15,7 @@ if [ -f "$DEF_CONF" ]; then
     fi
 fi
 
+[ "$#" -gt 0 ] || set -- about:home
 # Prefer Firefox ESR (Debian ARM64 PRoot) or Firefox (Termux native x11-repo)
 if command -v firefox-esr >/dev/null 2>&1; then
     exec firefox-esr "$@"

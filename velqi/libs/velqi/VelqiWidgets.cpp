@@ -595,10 +595,34 @@ void SearchBar::paintEvent(QPaintEvent *) {
 NavItem::NavItem(const QString &iconName, const QString &label, QWidget *parent)
     : QAbstractButton(parent), m_iconName(iconName) {
     setText(label);
-    setFixedHeight(36);
     setCursor(Qt::PointingHandCursor);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    syncMetrics();
+    connect(&Theme::instance(), &Theme::changed, this, [this]() {
+        syncMetrics();
+        update();
+    });
+    connect(&Platform::instance(), &Platform::inputModeChanged, this, [this](InputMode) {
+        syncMetrics();
+        update();
+    });
+}
+
+void NavItem::syncMetrics() {
     setFont(Theme::instance().font(TypeRole::LabelLarge));
-    connect(&Theme::instance(), &Theme::changed, this, QOverload<>::of(&QWidget::update));
+    const int h = Platform::instance().isTouchMode() ? 42 : 36;
+    setFixedHeight(h);
+    updateGeometry();
+}
+
+QSize NavItem::sizeHint() const {
+    const QFontMetrics fm(font());
+    const int textW = fm.horizontalAdvance(text());
+    return QSize(40 + textW + 18, height());
+}
+
+QSize NavItem::minimumSizeHint() const {
+    return sizeHint();
 }
 
 void NavItem::setSelected(bool selected) { m_selected = selected; update(); }
@@ -626,7 +650,9 @@ void NavItem::paintEvent(QPaintEvent *) {
 
     pt.setFont(font());
     pt.setPen(m_selected ? p.onPrimaryContainer : p.onSurface);
-    pt.drawText(QRect(40, 0, width() - 48, height()), Qt::AlignVCenter | Qt::AlignLeft, text());
+    const int availW = qMax(0, width() - 52);
+    const QString label = QFontMetrics(font()).elidedText(text(), Qt::ElideRight, availW);
+    pt.drawText(QRect(40, 0, availW, height()), Qt::AlignVCenter | Qt::AlignLeft, label);
 }
 
 // ============================================================
@@ -894,7 +920,7 @@ PowerMenuDialog::PowerMenuDialog(QWidget *parent)
         addRow(QStringLiteral("logout"),  QStringLiteral("Log Out"),
                QStringLiteral("Close Velqi Desktop and return to Termux"), Logout, PreferenceRow::Middle);
         addRow(QStringLiteral("power"),   QStringLiteral("Stop Velqi Session"),
-               QStringLiteral("Stop desktop, audio, and Termux:X11 safely (keeps Android running)"),
+               QStringLiteral("Stop the desktop session and audio. Android stays on."),
                StopSession, PreferenceRow::Bottom);
     } else {
         const bool canSuspend = suspendSupported();

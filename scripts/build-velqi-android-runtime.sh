@@ -3,7 +3,7 @@
 # for the standalone Velqi Desktop Android APK (dev.velqios.desktop).
 #
 # Output:
-#   out/velqi-android-runtime-0.2.1-arm64.tar.gz (+ .sha256)
+#   out/velqi-android-runtime-0.2.2-arm64.tar.gz (+ .sha256)
 #   out/velqi-android-apk-manifest.json
 #
 # Contents:
@@ -12,11 +12,11 @@
 #   - Openbox window manager + Qt5 runtime + Fonts + Mesa/software fallback
 #   - PulseAudio daemon (configured to stream 48kHz stereo S16LE over AF_UNIX to Android AudioTrack)
 #   - Firefox ESR default browser + lightweight utilities (jq, curl, xclip, xinput, unzip, p7zip)
-#   - Shared Velqi Desktop 0.2.1 ARM64 binaries (reusing out/velqi-desktop-android-0.2.1-arm64.tar.gz)
+#   - Shared Velqi Desktop 0.2.2 ARM64 binaries (reusing out/velqi-desktop-android-0.2.2-arm64.tar.gz)
 #   - /usr/bin/velqi-apk-session entrypoint (launched by PRoot inside dev.velqios.desktop)
 set -euo pipefail
 
-VELQI_VERSION="0.2.1"
+VELQI_VERSION="0.2.2"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${VELQI_OUT_DIR:-${REPO_ROOT}/out}"
 SYSROOT_BASE="${VELQI_ARM64_RUNTIME_ROOT:-/tmp/velqi-android-apk-rootfs}"
@@ -60,15 +60,20 @@ if [ ! -f "${SYSROOT_BASE}/.velqi-runtime-ready" ] || [ "${VELQI_CLEAN_ROOTFS:-0
         dpkg --configure -a || true
         apt-get update
         apt-get install -y -f --no-install-recommends \
-            ca-certificates curl jq bash coreutils procps psmisc \
+            ca-certificates openssl curl jq bash coreutils procps psmisc \
             openbox tigervnc-standalone-server tigervnc-tools x11-xserver-utils \
             x11-utils xinput xclip xauth dbus-x11 \
             libqt5widgets5 libqt5gui5 libqt5core5a libqt5network5 libqt5svg5 libqt5x11extras5 \
             qt5-gtk-platformtheme fonts-dejavu-core fonts-liberation \
             pulseaudio pulseaudio-utils alsa-utils \
-            firefox-esr \
+            firefox-esr librsvg2-common shared-mime-info hicolor-icon-theme adwaita-icon-theme x11-xkb-utils fontconfig desktop-file-utils gnome-mines gnome-sudoku gnome-2048 \
             zip unzip tar gzip xz-utils p7zip-full \
             mesa-utils libgl1-mesa-dri libegl1
+        update-mime-database /usr/share/mime
+        update-desktop-database /usr/share/applications
+        fc-cache -f
+        mkdir -p /etc/firefox-esr
+        echo "pref(\"browser.startup.homepage\", \"about:home\");" > /etc/firefox-esr/zz-velqi.js
         # Trim caches and docs to keep downloadable runtime compact
         apt-get clean
         rm -rf /var/lib/apt/lists/* /usr/share/doc/* /usr/share/man/* /usr/share/info/* /tmp/*
@@ -114,9 +119,6 @@ export DISPLAY=":0"
 mkdir -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME/velqi" "$XDG_DATA_HOME" /run/velqi/host-ipc /tmp/.X11-unix
 chmod 700 "$XDG_RUNTIME_DIR"
 chmod 1777 /tmp/.X11-unix
-
-# Ensure Velqi standalone APK does not re-trigger the Termux OOBE wizard once Android setup completed
-[ -f "/run/velqi/apk-setup-done" ] && touch "${HOME}/.config/velqi/setup-done"
 
 GEOM="${VELQI_GEOMETRY:-1280x800}"
 SCALE="${VELQI_SCALE:-1.0}"
@@ -175,7 +177,23 @@ if command -v dbus-launch >/dev/null 2>&1; then
 fi
 
 # Start Openbox with Velqi configuration
+mkdir -p "$HOME/.local/share/velqi"
+date +%s > "$HOME/.local/share/velqi/session-start-ts"
+export MOZ_GTK_TITLEBAR_DECORATION=system
+export GTK_THEME=Velqi
+if grep -qx 'dark=false' "$HOME/.config/velqi/theme.conf" 2>/dev/null; then
+    export GTK_THEME=VelqiLight
+fi
+export FONTCONFIG_FILE=/etc/fonts/fonts.conf
+if [ -f "$HOME/.config/velqi/input.conf" ]; then
+    layout="$(sed -n 's/^keyboard_layout=//p' "$HOME/.config/velqi/input.conf" | head -1)"
+    [ -z "$layout" ] || setxkbmap "$layout" || true
+fi
 OB_RC="/usr/share/velqi/openbox/rc.xml"
+if [ "$GTK_THEME" = VelqiLight ] && [ -f "$OB_RC" ]; then
+    sed 's@<name>Velqi</name>@<name>VelqiLight</name>@' "$OB_RC" > "$XDG_RUNTIME_DIR/velqi-light.xml"
+    OB_RC="$XDG_RUNTIME_DIR/velqi-light.xml"
+fi
 if [ -f "$OB_RC" ]; then
     openbox --config-file "$OB_RC" >/run/velqi/openbox.log 2>&1 &
 else
@@ -188,6 +206,9 @@ sleep 0.3
 echo "[velqi-apk-session] Starting velqi-shell..."
 velqi-shell >/run/velqi/shell.log 2>&1 &
 SHELL_PID=$!
+if [ ! -f "$HOME/.config/velqi/welcome-complete" ]; then
+    (sleep 0.6 && velqi-setup --android --force) >/run/velqi/welcome.log 2>&1 &
+fi
 
 # Keep session alive while Xtigervnc and velqi-shell run; restart velqi-shell automatically if it exits
 while kill -0 "$XVNC_PID" 2>/dev/null; do
@@ -221,8 +242,8 @@ sudo touch "${SYSROOT_BASE}/.velqi-runtime-ready"
 cat > "${OUT_DIR}/velqi-android-apk-manifest.json" <<EOF
 {
   "version": "${VELQI_VERSION}",
-  "version_code": 201,
-  "package_name": "dev.velqios.desktop",
+  "version_code": 203,
+  "package_name": "dev.velqios.desktop.mobile",
   "arch": "arm64-v8a",
   "min_sdk": 29,
   "target_sdk": 36,
@@ -230,7 +251,7 @@ cat > "${OUT_DIR}/velqi-android-apk-manifest.json" <<EOF
     "id": "${RUNTIME_NAME}",
     "version": "${VELQI_VERSION}",
     "filename": "${RUNTIME_NAME}.tar.gz",
-    "url": "https://github.com/thsnek/velqios/releases/download/v${VELQI_VERSION}/${RUNTIME_NAME}.tar.gz",
+    "url": "https://github.com/thsnek/velqios/releases/download/android-v${VELQI_VERSION}/${RUNTIME_NAME}.tar.gz",
     "sha256": "${SHA256}",
     "size_bytes": ${SIZE_BYTES},
     "extracted_bytes": ${EXTRACTED_BYTES}
@@ -238,16 +259,16 @@ cat > "${OUT_DIR}/velqi-android-apk-manifest.json" <<EOF
   "desktop_overlay": {
     "version": "${VELQI_VERSION}",
     "filename": "velqi-desktop-android-${VELQI_VERSION}-arm64.tar.gz",
-    "url": "https://github.com/thsnek/velqios/releases/download/v${VELQI_VERSION}/velqi-desktop-android-${VELQI_VERSION}-arm64.tar.gz"
+    "url": "https://github.com/thsnek/velqios/releases/download/android-v${VELQI_VERSION}/velqi-desktop-android-${VELQI_VERSION}-arm64.tar.gz"
   },
   "apk": {
     "version": "${VELQI_VERSION}",
-    "version_code": 201,
+    "version_code": 203,
     "filename": "velqi-desktop-${VELQI_VERSION}-arm64.apk",
-    "url": "https://github.com/thsnek/velqios/releases/download/v${VELQI_VERSION}/velqi-desktop-${VELQI_VERSION}-arm64.apk"
+    "url": "https://github.com/thsnek/velqios/releases/download/android-v${VELQI_VERSION}/velqi-desktop-${VELQI_VERSION}-arm64.apk"
   },
   "built_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-  "release_notes": "Velqi Desktop 0.2.1 standalone Android APK (arm64-v8a): integrated PRoot, embedded X11 display engine, PulseAudio Android bridge, Material 3 setup and settings."
+  "release_notes": "Velqi Desktop 0.2.2 standalone Android APK (arm64-v8a): integrated PRoot, embedded X11 display engine, PulseAudio Android bridge, Material 3 setup and settings."
 }
 EOF
 

@@ -122,6 +122,9 @@ void X11Helper::setDockWindow(QWidget *w, int strutSize, int xStart, int xEnd, b
     XChangeProperty(dpy, win, a.netWmWindowType, XA_ATOM, 32, PropModeReplace,
                     reinterpret_cast<unsigned char *>(&dock), 1);
 
+    unsigned long allDesktops = 0xffffffffUL;
+    XChangeProperty(dpy, win, XInternAtom(dpy, "_NET_WM_DESKTOP", False), XA_CARDINAL, 32,
+                    PropModeReplace, reinterpret_cast<unsigned char *>(&allDesktops), 1);
     Atom states[3] = { a.netWmStateAbove, a.netWmStateSkipTaskbar, a.netWmStateSkipPager };
     XChangeProperty(dpy, win, a.netWmState, XA_ATOM, 32, PropModeReplace,
                     reinterpret_cast<unsigned char *>(states), 3);

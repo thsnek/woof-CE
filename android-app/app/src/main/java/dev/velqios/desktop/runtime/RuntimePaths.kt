@@ -46,6 +46,10 @@ class RuntimePaths(context: Context) {
     }
 
     fun isRuntimeInstalled(): Boolean {
+        synchronized(SessionManager) {
+            if (!SessionManager.updating.get() && !rootfsDir.exists() && rootfsBackupDir.isDirectory)
+                check(rootfsBackupDir.renameTo(rootfsDir))
+        }
         val shell = File(rootfsDir, "usr/bin/velqi-shell")
         val xvnc = File(rootfsDir, "usr/bin/Xtigervnc")
         val entry = File(rootfsDir, "usr/bin/velqi-apk-session")
@@ -61,7 +65,7 @@ class RuntimePaths(context: Context) {
         fun directorySize(dir: File): Long {
             if (!dir.exists()) return 0L
             var total = 0L
-            dir.walkTopDown().forEach { f ->
+            dir.walkTopDown().onEnter { !java.nio.file.Files.isSymbolicLink(it.toPath()) }.forEach { f ->
                 if (f.isFile) total += f.length()
             }
             return total

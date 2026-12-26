@@ -229,46 +229,31 @@ class VelqiPrefs(private val context: Context) {
                     appendLine("profile=${snap.performanceProfile.key}")
                 }
             )
-            if (snap.setupCompleted) {
-                File(cfgDir, "setup-done").createNewFile()
-                File(paths.runDir, "apk-setup-done").apply {
-                    parentFile?.mkdirs()
-                    createNewFile()
-                }
-            }
         }
     }
 
     /**
-     * Computes target X11 desktop dimensions from Android viewport size + scale preference.
-     * Aligns width and height to even pixels and bounds them to readable Velqi dimensions.
+     * Computes target X11 desktop dimensions from the non-IME Android viewport size + scale preference.
+     * Targets comfortable phone home-screen proportions (~480-540 logical px wide on portrait phones,
+     * ~1020-1180 logical px wide in landscape) while preserving exact aspect ratio (zero black bars).
      */
     fun computeDesktopDimensions(viewportW: Int, viewportH: Int, density: Float): Pair<Int, Int> {
         if (viewportW <= 0 || viewportH <= 0) return 1280 to 800
         val snap = snapshot()
-        val effectiveDivisor = if (snap.autoScale) {
-            // Keep crisp desktop readability on high-DPI phones (e.g. 1080x2400 @ 2.75x -> ~540x1200)
-            when {
-                density >= 3.0f -> 2.15f
-                density >= 2.25f -> 1.85f
-                density >= 1.75f -> 1.45f
-                else -> 1.0f
-            }
+        val baseDivisor = (density * 0.78f).coerceIn(1.0f, 2.35f)
+        val divisor = if (snap.autoScale) {
+            baseDivisor
         } else {
-            // Higher scale % -> lower logical X11 pixel count -> larger UI elements
-            (snap.manualScalePercent / 100f) * (density.coerceIn(1.0f, 3.5f) / 1.5f)
-        }.coerceIn(0.65f, 3.2f)
-
-        val rawW = (viewportW / effectiveDivisor).toInt().coerceIn(480, 2560) and 1.inv()
-        val rawH = (viewportH / effectiveDivisor).toInt().coerceIn(480, 2560) and 1.inv()
-        return rawW to rawH
+            (baseDivisor * (snap.manualScalePercent / 100f)).coerceIn(0.85f, 3.2f)
+        }
+        return scaledViewport(viewportW, viewportH, divisor)
     }
 
     companion object {
         const val DEFAULT_MANIFEST_URL =
-            "https://github.com/thsnek/velqios/releases/latest/download/velqi-android-apk-manifest.json"
+            "https://velqios.dev/v1/stable.json"
         const val FALLBACK_MANIFEST_URL =
-            "https://github.com/thsnek/velqios/releases/download/v0.2.1/velqi-android-apk-manifest.json"
+            "https://raw.githubusercontent.com/thsnek/velqios/velqi-updates/v1/stable.json"
 
         private const val KEY_SETUP_COMPLETED = "setup_completed"
         private const val KEY_RUNTIME_VERSION = "runtime_version"
@@ -291,4 +276,31 @@ class VelqiPrefs(private val context: Context) {
         private const val KEY_STORAGE_URI = "storage_tree_uri"
         private const val KEY_MANIFEST_URL = "custom_manifest_url"
     }
+}
+
+internal fun scaledViewport(viewportW: Int, viewportH: Int, divisor: Float): Pair<Int, Int> {
+    if (viewportW <= 0 || viewportH <= 0) return 1280 to 800
+    val safeDiv = divisor.coerceIn(0.65f, 3.2f)
+    val minSide = minOf(viewportW, viewportH).toFloat()
+    val maxSide = maxOf(viewportW, viewportH).toFloat()
+    // Keep exact viewport aspect ratio; ensure shortest side is readable (>= 420px) and longest <= 2560px.
+    val factor = (1f / safeDiv)
+        .coerceAtLeast(420f / minSide)
+        .coerceAtMost(2560f / maxSide)
+    fun even(v: Int) = (v * factor).toInt().coerceIn(320, 2560) and 1.inv()
+    return even(viewportW) to even(viewportH)
+}
+
+internal fun computeImePanY(
+    surfaceHeight: Int,
+    imeBottomPx: Int,
+    toolbarHeightPx: Int,
+    lastTouchSurfaceY: Float
+): Float {
+    if (imeBottomPx <= 0 || surfaceHeight <= 0) return 0f
+    val visibleBottom = (surfaceHeight - imeBottomPx - toolbarHeightPx).coerceAtLeast(120)
+    val margin = 72
+    if (lastTouchSurfaceY <= visibleBottom - margin) return 0f
+    return (lastTouchSurfaceY - (visibleBottom - margin))
+        .coerceIn(0f, imeBottomPx.toFloat())
 }

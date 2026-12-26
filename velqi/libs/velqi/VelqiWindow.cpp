@@ -13,6 +13,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QScreen>
+#include <QScrollArea>
 #include <QSettings>
 #include <QTimer>
 
@@ -98,7 +99,14 @@ Window::Window(const QString &title, const QString &appIconKey,
 
     root->addWidget(m_header);
     root->addWidget(m_divider);
-    root->addWidget(m_content, 1);
+    if (Platform::instance().isAndroid()) {
+        // Allow the content's layout minimum to exceed the rotated viewport.
+        auto *viewport = new QScrollArea(this);
+        viewport->setWidgetResizable(true);
+        viewport->setFrameShape(QFrame::NoFrame);
+        viewport->setWidget(m_content);
+        root->addWidget(viewport, 1);
+    } else root->addWidget(m_content, 1);
 
     connect(&Theme::instance(), &Theme::changed, this, &Window::applyTheme);
     connect(&Platform::instance(), &Platform::inputModeChanged, this, [this](InputMode) { applyInputMode(); });

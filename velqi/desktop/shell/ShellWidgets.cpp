@@ -1,3 +1,4 @@
+#include <QToolButton>
 #include "ShellWidgets.h"
 #include "VelqiIcon.h"
 #include "VelqiPerformance.h"
@@ -6,6 +7,9 @@
 
 #include <QAbstractNativeEventFilter>
 #include <QApplication>
+#include <QInputDialog>
+#include <QStandardPaths>
+#include <QFileSystemWatcher>
 #include <QBitmap>
 #include <QContextMenuEvent>
 #include <QDir>
@@ -246,11 +250,144 @@ DesktopCanvas::DesktopCanvas(QWidget *parent)
     connect(&Theme::instance(), &Theme::changed, this, &DesktopCanvas::reloadWallpaper);
 }
 
+// Shell-local drag gestures. An app is always launched from its indexed
+// desktop entry, never from text dropped by another X11 client.
+static QString layoutPath() { return QDir::homePath()+"/.config/velqi/desktop.conf"; }
+static QString pinId(const QString &id) {
+    QString key = QFileInfo(id).completeBaseName();
+    if (key.startsWith("velqi-")) key.remove(0,6);
+    if (key=="firefox-esr" || key=="firefox") return "browser";
+    return key;
+}
+
+static void changePin(const QString &key, int step, const DesktopEntry &entry = {}) {
+    QSettings s(layoutPath(),QSettings::IniFormat);
+    auto pins=s.value("pinned_apps","browser,files,terminal,store,notes,gallery,settings").toString().split(',',Qt::SkipEmptyParts);
+    int at=pins.indexOf(key);
+    pins.removeAll(key);
+    if (step!=0) {
+        pins.insert(qBound(0,at<0?0:at+step,pins.size()),key);
+        if (!entry.exec.isEmpty()) {
+            s.setValue("pins/"+key+"/exec",entry.exec);
+            s.setValue("pins/"+key+"/icon",entry.icon);
+            s.setValue("pins/"+key+"/name",entry.name);
+        }
+    }
+    s.setValue("pinned_apps",pins.join(','));
+    s.sync();
+    Ipc::notifyDesktopChanged();
+}
+
+class Placement : public QObject {
+    QPoint press;
+    bool moving=false;
+    std::function<void(QPoint)> drop;
+public:
+    Placement(QAbstractButton *b, std::function<void(QPoint)> fn) : QObject(b), drop(fn) {
+        b->installEventFilter(this);
+    }
+    bool eventFilter(QObject *obj, QEvent *event) override {
+        auto *b=static_cast<QAbstractButton*>(obj);
+        if (event->type()==QEvent::MouseButtonPress) {
+            press=static_cast<QMouseEvent*>(event)->globalPos();
+            moving=false;
+        } else if (event->type()==QEvent::MouseMove) {
+            auto *m=static_cast<QMouseEvent*>(event);
+            if ((m->buttons()&Qt::LeftButton) && (m->globalPos()-press).manhattanLength()>QApplication::startDragDistance()) {
+                moving=true;
+                b->setCursor(Qt::ClosedHandCursor);
+                b->setDown(false);
+                return true;
+            }
+        } else if (event->type()==QEvent::MouseButtonRelease && moving) {
+            moving=false;
+            b->setCursor(Qt::PointingHandCursor);
+            drop(static_cast<QMouseEvent*>(event)->globalPos());
+            return true;
+        }
+        return false;
+    }
+};
+
+static bool overShelf(QPoint pos) {
+    for (auto *w : QApplication::topLevelWidgets())
+        if (qobject_cast<VelqiShelf*>(w) && w->geometry().contains(pos)) return true;
+    return false;
+}
+static void placeShortcut(const DesktopEntry &e, QPoint pos = {}) {
+    QSettings s(layoutPath(), QSettings::IniFormat);
+    s.beginGroup("shortcuts");
+    const int count=s.childGroups().size();
+    s.beginGroup(e.id);
+    s.setValue("exec",e.exec);
+    s.setValue("icon",e.icon);
+    if (!s.contains("name")) s.setValue("name",e.name);
+    if (pos.isNull()) pos=QPoint(16+(count/5)*112,68+(count%5)*108);
+    s.setValue("point",pos);
+    s.sync();
+    Ipc::notifyDesktopChanged();
+}
+
+void DesktopCanvas::loadShortcuts() {
+    for (auto *b : findChildren<QToolButton*>("desktopShortcut")) {
+        b->hide();
+        b->deleteLater();
+    }
+    QSettings config(layoutPath(),QSettings::IniFormat);
+    config.beginGroup("shortcuts");
+    for (const auto &id:config.childGroups()) {
+        config.beginGroup(id);
+        DesktopEntry entry;
+        entry.id=id;
+        entry.name=config.value("name").toString();
+        entry.icon=config.value("icon").toString();
+        entry.exec=config.value("exec").toString();
+        auto *b=new QToolButton(this);
+        b->setObjectName("desktopShortcut");
+        b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        b->setIcon(Icon::appIcon(entry.icon,48));
+        b->setIconSize(QSize(48,48));
+        b->setFixedSize(110,90);
+        b->setStyleSheet("QToolButton{color:white;background:rgba(15,18,16,130);border-radius:10px;}QToolButton:focus,QToolButton:hover{border:2px solid #a4cbb0;}");
+        b->setText(b->fontMetrics().elidedText(entry.name,Qt::ElideRight,100));
+        b->setToolTip(entry.name);
+        auto pos=config.value("point").toPoint();
+        b->move(qBound(0,pos.x(),qMax(0,width()-110)),qBound(58,pos.y(),qMax(58,height()-150)));
+        b->show();
+        connect(b,&QToolButton::clicked,b,[entry]{ launchCommand(entry.exec); });
+        new Placement(b,[this,entry](QPoint pt){
+            if (overShelf(pt)) changePin(pinId(entry.id),-1,entry);
+            else placeShortcut(entry,mapFromGlobal(pt)-QPoint(55,45));
+        });
+        b->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(b,&QWidget::customContextMenuRequested,b,[b,entry](QPoint pt){
+            QMenu menu;
+            auto *rename=menu.addAction("Rename shortcut");
+            auto *remove=menu.addAction("Remove shortcut");
+            auto *pin=menu.addAction("Pin to taskbar");
+            auto *choice=menu.exec(b->mapToGlobal(pt));
+            if (choice==pin) { changePin(pinId(entry.id),-1,entry); return; }
+            QSettings s(layoutPath(),QSettings::IniFormat);
+            const auto group="shortcuts/"+entry.id;
+            if (choice==rename) {
+                const auto name=QInputDialog::getText(nullptr,"Rename shortcut","Name",QLineEdit::Normal,entry.name).trimmed();
+                if (name.isEmpty()) return;
+                s.setValue(group+"/name",name);
+            } else if (choice==remove) s.remove(group);
+            else return;
+            s.sync();
+            Ipc::notifyDesktopChanged();
+        });
+        config.endGroup();
+    }
+}
+
 void DesktopCanvas::refreshGeometry() {
     QScreen *scr = QApplication::primaryScreen();
     if (!scr) return;
     setGeometry(scr->geometry());
     X11Helper::setDesktopWindow(this);
+    loadShortcuts();
     m_cachedSize = QSize();
     update();
 }
@@ -418,6 +555,8 @@ void AppLauncher::reloadApps() {
     }
 
     const bool android = Platform::instance().isAndroid();
+    dirs.append(QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation));
+    dirs.removeDuplicates();
     QSet<QString> seen;
     for (const QString &dirPath : dirs) {
         QDir dir(dirPath);
@@ -455,6 +594,12 @@ void AppLauncher::reloadApps() {
     std::sort(m_entries.begin(), m_entries.end(), [](const DesktopEntry &a, const DesktopEntry &b) {
         return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
     });
+    QSettings settings(layoutPath(),QSettings::IniFormat);
+    const auto order=settings.value("launcher_order").toStringList();
+    std::stable_sort(m_entries.begin(),m_entries.end(),[&](const DesktopEntry &a,const DesktopEntry &b) {
+        const int x=order.indexOf(a.id),y=order.indexOf(b.id);
+        return x>=0 && (y<0 || x<y);
+    });
     rebuildGrid(m_search->text());
 }
 
@@ -465,7 +610,7 @@ void AppLauncher::rebuildGrid(const QString &filter) {
     }
     const QString q = filter.trimmed();
     int col = 0, row = 0;
-    const int cols = qMax(3, m_cols);
+    const int cols = qMax(2, m_cols);
     for (const auto &e : m_entries) {
         if (m_gamesOnly && !e.category.split(';').contains(QStringLiteral("Game"))) continue;
         if (!q.isEmpty() && !e.name.contains(q, Qt::CaseInsensitive) && !e.comment.contains(q, Qt::CaseInsensitive))
@@ -478,9 +623,45 @@ void AppLauncher::rebuildGrid(const QString &filter) {
             launchCommand(cmd);
             emit appLaunched();
         });
+        auto reorder=[this,e](int index) {
+            QStringList order;
+            for (const auto &item:m_entries) if (item.id!=e.id) order<<item.id;
+            order.insert(qBound(0,index,order.size()),e.id);
+            QSettings(layoutPath(),QSettings::IniFormat).setValue("launcher_order",order);
+            reloadApps();
+        };
+        tile->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(tile,&QWidget::customContextMenuRequested,this,[this,tile,e,reorder](QPoint pt) {
+            QMenu menu;
+            auto *desk=menu.addAction("Add to desktop");
+            auto *pin=menu.addAction("Pin to taskbar");
+            auto *first=menu.addAction("Move to start");
+            auto *chosen=menu.exec(tile->mapToGlobal(pt));
+            if (chosen==desk) { placeShortcut(e); hide(); }
+            else if (chosen==pin) changePin(pinId(e.id),-1,e);
+            else if (chosen==first) reorder(0);
+        });
+        new Placement(tile,[this,e,reorder](QPoint pt) {
+            if (overShelf(pt)) { changePin(pinId(e.id),-1,e); hide(); }
+            else if (!geometry().contains(pt)) { placeShortcut(e,pt-QPoint(55,45)); hide(); }
+            else for (int i=0;i<m_grid->count();++i) {
+                auto *target=m_grid->itemAt(i)->widget();
+                if (target && target->geometry().contains(m_gridContainer->mapFromGlobal(pt))) {
+                    int idx=0;
+                    for (const auto &app:m_entries) {
+                        if (app.id==target->property("entryId").toString()) break;
+                        ++idx;
+                    }
+                    reorder(idx);
+                    break;
+                }
+            }
+        });
+        tile->setProperty("entryId",e.id);
         m_grid->addWidget(tile, row, col);
         if (++col >= cols) { col = 0; ++row; }
     }
+    if (!m_grid->count()) m_grid->addWidget(new QLabel("No matching applications",m_gridContainer),0,0,1,cols);
 }
 
 void AppLauncher::applyTheme() {
@@ -499,7 +680,7 @@ void AppLauncher::popupAt(const QRect &screenGeom) {
     const int w = qMin(640, qMax(316, screenGeom.width() - 24));
     const int h = qMin(Platform::isPortraitScreen() ? 520 : 420, qMax(280, screenGeom.height() - shelfH - 28));
     setFixedSize(w, h);
-    const int nextCols = qBound(3, (w - 44) / 100, 6);
+    const int nextCols = qBound(2, (w - 54) / 100, 6);
     if (nextCols != m_cols) {
         m_cols = nextCols;
         rebuildGrid(m_search->text());
@@ -1243,7 +1424,7 @@ void VelqiShelf::reloadDesktopConfig() {
     };
     const QString pinnedRaw = ds.value(QStringLiteral("pinned_apps"), defPinned.join(',')).toString();
     m_pinnedKeys = pinnedRaw.split(',', Qt::SkipEmptyParts);
-    if (m_pinnedKeys.isEmpty()) m_pinnedKeys = defPinned;
+    if (!ds.contains("pinned_apps")) m_pinnedKeys = defPinned;
 
     const int desiredWs = qBound(1, ds.value(QStringLiteral("workspaces"), 2).toInt(), 4);
     if (X11Helper::desktopCount() != desiredWs) {
@@ -1304,9 +1485,38 @@ void VelqiShelf::setLauncherOpen(bool open) { m_launcherBtn->setActive(open); }
 void VelqiShelf::setQuickSettingsOpen(bool open) { m_quickOpen = open; applyShelfStyle(); }
 void VelqiShelf::setNotifsOpen(bool open) { m_notifsOpen = open; applyShelfStyle(); }
 
+static QHash<QString, QString> windowIcons;
+static QStringList desktopDirs() {
+    QStringList dirs = QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation);
+    dirs << Platform::instance().prefixPath() + "/share/applications";
+    dirs.removeDuplicates();
+    return dirs;
+}
+static void indexWindowIcons() {
+    Icon::clearCache();
+    windowIcons.clear();
+    for (const auto &root : desktopDirs()) {
+        QDir dir(root);
+        for (const auto &file : dir.entryList({"*.desktop"}, QDir::Files)) {
+            QSettings entry(dir.filePath(file), QSettings::IniFormat);
+            entry.beginGroup("Desktop Entry");
+            const auto icon = entry.value("Icon").toString();
+            if (icon.isEmpty()) continue;
+            const auto exe = QFileInfo(entry.value("Exec").toString().section(' ',0,0)).fileName();
+            for (QString alias : {file.left(file.size()-8), entry.value("StartupWMClass").toString(), exe}) {
+                alias = alias.toLower();
+                if (!alias.isEmpty() && alias != "env" && !alias.startsWith("velqi-") && !windowIcons.contains(alias))
+                    windowIcons.insert(alias, icon);
+            }
+        }
+    }
+}
+
 QString VelqiShelf::keyForWindow(const XWindowInfo &w) const {
     const QString c = w.wmClass.toLower();
-    if (c.contains("firefox") || c.contains("browser") || c.contains("epiphany") || c.contains("chromium"))
+    if (c.contains("firefox")) return QStringLiteral("browser");
+    if (windowIcons.contains(c)) return windowIcons.value(c);
+    if (c.contains("browser") || c.contains("epiphany") || c.contains("chromium"))
         return QStringLiteral("browser");
     if (c.contains("files"))     return QStringLiteral("files");
     if (c.contains("settings"))  return QStringLiteral("settings");
@@ -1404,17 +1614,34 @@ void VelqiShelf::refreshWindows(bool force) {
         for (const auto &c : catalog) {
             if (c.key == key) { def = c; break; }
         }
+        QSettings layout(layoutPath(), QSettings::IniFormat);
+        layout.beginGroup("pins/"+key);
+        def.cmd=layout.value("exec",def.cmd).toString();
+        def.name=layout.value("name",def.name).toString();
+        const QString appIcon=layout.value("icon",key).toString();
         uint64_t foundWid = 0;
         bool isActive = false;
         for (const auto &w : wins) {
-            if (keyForWindow(w) == def.key) {
+            if (keyForWindow(w) == def.key || keyForWindow(w)==appIcon) {
                 foundWid = w.wid;
                 isActive = isActive || w.active;
                 matchedWids.insert(w.wid);
             }
         }
-        auto *btn = new ShelfAppButton(def.key, def.name, m_appsHost);
+        auto *btn = new ShelfAppButton(def.key == "browser" ? windowIcons.value("firefox-esr", windowIcons.value("firefox", def.key)) : appIcon, def.name, m_appsHost);
         btn->setRunningState(foundWid != 0, isActive);
+        btn->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(btn,&QWidget::customContextMenuRequested,btn,[btn,key](QPoint pt) {
+            QMenu menu;
+            auto *left=menu.addAction("Move left");
+            auto *right=menu.addAction("Move right");
+            auto *remove=menu.addAction("Unpin from taskbar");
+            auto *act=menu.exec(btn->mapToGlobal(pt));
+            if (act) changePin(key,act==remove?0:act==left?-1:act==right?1:0);
+        });
+        new Placement(btn,[key,btn](QPoint pt){
+            changePin(key,pt.x()<btn->mapToGlobal(QPoint()).x()?-1:1);
+        });
         QString cmd = def.cmd;
         connect(btn, &QAbstractButton::clicked, this, [foundWid, isActive, cmd]() {
             if (foundWid != 0) X11Helper::activateOrToggleWindow(foundWid, isActive);
@@ -1593,7 +1820,25 @@ void ShellController::start() {
             live->setFocus();
         });
     }
+    indexWindowIcons();
     m_shelf = new VelqiShelf();
+    auto *watcher = new QFileSystemWatcher(this);
+    auto *reload = new QTimer(this);
+    reload->setSingleShot(true);
+    auto refresh = [this, watcher] {
+        indexWindowIcons();
+        QStringList dirs = desktopDirs();
+        for (const auto &base : QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation))
+            dirs << base + "/icons/hicolor" << base + "/pixmaps";
+        for (const auto &dir : dirs)
+            if (QDir(dir).exists() && !watcher->directories().contains(dir)) watcher->addPath(dir);
+        if (m_launcher) m_launcher->reloadApps();
+        m_canvas->loadShortcuts();
+        m_shelf->reloadDesktopConfig();
+    };
+    connect(watcher, &QFileSystemWatcher::directoryChanged, reload, [reload] { reload->start(800); });
+    connect(reload, &QTimer::timeout, this, refresh);
+    refresh();
 
     connect(m_canvas, &DesktopCanvas::desktopClicked, this, &ShellController::hidePopups);
     connect(m_shelf, &VelqiShelf::toggleLauncher, this, [this]() {
@@ -1692,6 +1937,7 @@ void ShellController::handleIpc(const QJsonObject &msg) {
     } else if (type == QStringLiteral("power_menu")) {
         showPowerMenu();
     } else if (type == QStringLiteral("desktop")) {
+        m_canvas->loadShortcuts();
         m_shelf->reloadDesktopConfig();
         m_shelf->reposition(screenRect());
     } else if (type == QStringLiteral("apps_changed")) {

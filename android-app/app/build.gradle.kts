@@ -10,11 +10,11 @@ android {
     buildToolsVersion = "36.0.0"
 
     defaultConfig {
-        applicationId = "dev.velqios.desktop"
+        applicationId = "dev.velqios.desktop.mobile"
         minSdk = 29
         targetSdk = 36
-        versionCode = 201
-        versionName = "0.2.1"
+        versionCode = 204
+        versionName = "0.2.2"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -48,10 +48,8 @@ android {
             isShrinkResources = false
             val ksPath = System.getenv("VELQI_KEYSTORE_PATH")
                 ?: rootProject.file("velqi-signing.jks").absolutePath
-            signingConfig = if (file(ksPath).exists()) {
-                signingConfigs.getByName("velqiRelease")
-            } else {
-                signingConfigs.getByName("debug")
+            if (file(ksPath).exists()) {
+                signingConfig = signingConfigs.getByName("velqiRelease")
             }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
