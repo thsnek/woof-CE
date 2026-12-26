@@ -18,7 +18,11 @@
 </p>
 
 > [!WARNING]
-> **Velqi OS is fully vibecoded.** This pre-alpha may contain bugs or security issues. Test it in a virtual machine and keep important data backed up.
+> Velqi OS is fully vibecoded (AI-generated) and currently in
+> pre-alpha. It may contain bugs, security vulnerabilities,
+> and stability issues. Testing in a virtual machine is
+> strongly recommended. Do not use it as your primary OS
+> or store important data without backups.
 
 [![Velqi OS in dark mode with the application launcher open above the shelf](.github/readme/launcher.webp)](.github/readme/launcher.webp)
 
