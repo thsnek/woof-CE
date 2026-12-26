@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="velqi_app_settings"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_settings"
+        android:shortcutShortLabel="@string/shortcut_app_settings_short"
+        android:shortcutLongLabel="@string/shortcut_app_settings_long"
+        android:shortcutDisabledMessage="@string/shortcut_app_settings_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="dev.velqios.desktop"
+            android:targetClass="dev.velqios.desktop.ui.settings.AppSettingsActivity" />
+    </shortcut>
+</shortcuts>

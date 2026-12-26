@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Velqi Desktop</string>
+    <string name="shortcut_app_settings_short">App settings</string>
+    <string name="shortcut_app_settings_long">Velqi Desktop App settings</string>
+    <string name="notif_channel_session">Velqi Desktop Session</string>
+    <string name="notif_channel_session_desc">Persistent status and quick controls while Velqi Desktop is running</string>
+</resources>

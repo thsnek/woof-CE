@@ -400,6 +400,21 @@ QWidget *SettingsWindow::buildAndroidSessionPage() {
     stopRow->setTrailingWidget(stopBtn);
     l->addWidget(stopRow);
 
+    if (Velqi::Platform::instance().isStandaloneApk()) {
+        l->addSpacing(8);
+        l->addWidget(new Velqi::SectionHeader(QStringLiteral("ANDROID APPLICATION"), page));
+        auto *openAppSettingsBtn = new Velqi::Button(QStringLiteral("Open App Settings"), Velqi::Button::Filled, page);
+        connect(openAppSettingsBtn, &QAbstractButton::clicked, this, []() {
+            Velqi::Platform::instance().openAndroidAppSettings();
+        });
+        auto *appSettingsRow = new Velqi::PreferenceRow(
+            QStringLiteral("settings"), QStringLiteral("Velqi Desktop App Settings"),
+            QStringLiteral("Manage display, rotation, trackpad gestures, permissions, backups, runtime repair, and updates"),
+            Velqi::PreferenceRow::Single, page);
+        appSettingsRow->setTrailingWidget(openAppSettingsBtn);
+        l->addWidget(appSettingsRow);
+    }
+
     l->addSpacing(8);
     l->addWidget(new Velqi::SectionHeader(QStringLiteral("MANAGED BY ANDROID"), page));
     auto *managedCard = new Velqi::Surface(Velqi::Surface::Low, 10, page);

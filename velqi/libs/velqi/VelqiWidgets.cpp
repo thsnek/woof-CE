@@ -826,6 +826,8 @@ void PowerMenuDialog::executeAction(Action action) {
         QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"),
             QStringLiteral("if command -v velqi-android-ctl >/dev/null 2>&1; then velqi-android-ctl restart-desktop; else pkill -x velqi-shell; sleep 0.2; velqi-shell >/dev/null 2>&1 & fi")});
     } else if (action == StopSession) {
+        if (Platform::instance().isStandaloneApk() && Platform::instance().sendHostCommand(QStringLiteral("stop_session")))
+            return;
         QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"),
             QStringLiteral("if command -v velqi-stop >/dev/null 2>&1; then velqi-stop; elif [ -n \"$VELQI_SESSION_PID\" ]; then pkill -TERM -P \"$VELQI_SESSION_PID\" -x velqi-shell; else pkill -TERM -x velqi-shell; fi")});
     } else if (action == Logout) {
