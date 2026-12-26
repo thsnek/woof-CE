@@ -274,7 +274,7 @@ private fun WelcomeStep() {
     SetupInfoCard("What makes it standalone") {
         BulletLine("Native ARM64 execution via bundled PRoot — no QEMU or CPU emulation")
         BulletLine("Embedded X11 display engine and PulseAudio bridge — no external Termux or Termux:X11 required")
-        BulletLine("Full Velqi OS 0.2.2 desktop, Firefox ESR, Files, Terminal, Store, and Settings")
+        BulletLine("Full Velqi OS 0.2.3 desktop, Firefox ESR, Files, Terminal, Store, and Settings")
         BulletLine("Direct launch into your desktop every time you tap the VelqiOS Desktop icon")
     }
 }
@@ -341,7 +341,7 @@ private fun StorageAndRuntimeStep(hw: DeviceHardwareInfo) {
     )
     SetupInfoCard("Runtime package breakdown") {
         BulletLine("Distribution source: GitHub Releases (no dedicated server or account)")
-        BulletLine("Includes: Debian 12 ARM64 base, Xtigervnc X11 server, Openbox, Qt5, PulseAudio, Firefox ESR, and VelqiOS Desktop 0.2.2")
+        BulletLine("Includes: Debian 12 ARM64 base, Xtigervnc X11 server, Openbox, Qt5, PulseAudio, Firefox ESR, and VelqiOS Desktop 0.2.3")
         BulletLine("Integrity: Mandatory SHA-256 checksum verification before extraction")
         BulletLine("Free space available now: ${DeviceProbe.formatBytes(hw.freeStorageBytes)} (2 GB+ recommended)")
         BulletLine("Offline recovery: You can also import a pre-downloaded .tar.gz runtime file on the install screen")

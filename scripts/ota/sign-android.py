@@ -19,6 +19,8 @@ parser.add_argument("--channel", choices=["stable", "beta", "development"], requ
 parser.add_argument("--extracted", required=True, type=int)
 args = parser.parse_args()
 version = args.version
+if args.code <= 203:
+    parser.error("version code must exceed published build 203 so installed users can update in place")
 if not re.fullmatch(r"[0-9]+([.][0-9]+){2}", version):
     parser.error("Expected a numeric release version")
 args.out.mkdir(parents=True, exist_ok=True)
@@ -33,7 +35,13 @@ runtime = files[f"velqi-android-runtime-{version}-arm64.tar.gz"]
 runtime.update(id=runtime['filename'][:-7], extracted_bytes=args.extracted)
 overlay = files[f"velqi-desktop-android-{version}-arm64.tar.gz"]
 patch = files[f"velqi-android-patch-{version}-arm64.tar.gz"]
-apk = files[f"velqi-desktop-{version}-arm64.apk"]
+# Published APK assets carry the version code suffix (e.g. -203.apk);
+# accept that canonical name and the plain builder output name.
+apk_name = next((n for n in (f"velqi-desktop-{version}-arm64-{args.code}.apk",
+                             f"velqi-desktop-{version}-arm64.apk") if n in files), None)
+if apk_name is None:
+    parser.error(f"Missing signed APK asset for version {version} code {args.code}")
+apk = files[apk_name]
 apk["version_code"] = args.code
 common = dict(version=version, release_notes=args.notes,
               built_at=datetime.datetime.now(datetime.timezone.utc).isoformat())

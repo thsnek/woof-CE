@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
-# build-apk.sh — Reproducible builder for the standalone VelqiOS Desktop 0.2.2 ARM64 Android APK
+# build-apk.sh — Reproducible builder for the standalone VelqiOS Desktop 0.2.3 ARM64 Android APK
 # Outputs (when signing keystore is present):
-#   out/velqi-desktop-0.2.2-arm64.apk (+ .sha256)
+#   out/velqi-desktop-0.2.3-arm64.apk (+ .sha256)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${APP_ROOT}/.." && pwd)"
 OUT_DIR="${VELQI_OUT_DIR:-${REPO_ROOT}/out}"
-VELQI_VERSION="0.2.2"
-KEYSTORE_PATH="${VELQI_KEYSTORE_PATH:-${APP_ROOT}/velqi-signing.jks}"
+VELQI_VERSION="0.2.3"
+KEYSTORE_PATH="${VELQI_KEYSTORE_PATH:-}"
+# Published build 203 signer; a signed build with any other certificate
+# cannot update installed users in place and must never be released.
+EXPECTED_CERT_SHA256="${VELQI_EXPECTED_CERT_SHA256:-4a73ac4146a24bef670129879909f4b67d9c80ba8e5b9ccde3a79ec738ddf7bf}"
 
 export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/opt/android-sdk}}"
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
@@ -37,7 +40,7 @@ GRADLE_BIN="${APP_ROOT}/gradlew"
 [ -x "$GRADLE_BIN" ] || GRADLE_BIN="$(command -v gradle)"
 "$GRADLE_BIN" --no-daemon testReleaseUnitTest assembleRelease
 
-if [ -f "$KEYSTORE_PATH" ] && [ -f "${APP_ROOT}/app/build/outputs/apk/release/app-release.apk" ]; then
+if [ -n "$KEYSTORE_PATH" ] && [ -n "${VELQI_KEYSTORE_PASS:-}" ] && [ -n "${VELQI_KEY_PASS:-}" ] && [ -f "$KEYSTORE_PATH" ] && [ -f "${APP_ROOT}/app/build/outputs/apk/release/app-release.apk" ]; then
     BUILT_APK="${APP_ROOT}/app/build/outputs/apk/release/app-release.apk"
     APK_OUT="${OUT_DIR}/velqi-desktop-${VELQI_VERSION}-arm64.apk"
     SIGNED=1
@@ -55,7 +58,13 @@ APKSIGNER="${ANDROID_HOME}/build-tools/36.0.0/apksigner"
 AAPT2="${ANDROID_HOME}/build-tools/36.0.0/aapt2"
 if [ "$SIGNED" -eq 1 ]; then
     echo "[build-apk] Verifying APK signature..."
-    "$APKSIGNER" verify --verbose --print-certs "$APK_OUT" | head -n 16
+    CERTS="$("$APKSIGNER" verify --verbose --print-certs "$APK_OUT")"
+    printf '%s\n' "$CERTS" | head -n 16
+    ACTUAL_CERT_SHA256="$(printf '%s\n' "$CERTS" | sed -n 's/.*certificate SHA-256 digest: *//p' | head -n 1 | tr -d ': ' | tr 'A-F' 'a-f')"
+    if [ "$ACTUAL_CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]; then
+        echo "ERROR: APK signer $ACTUAL_CERT_SHA256 does not match published VelqiOS Desktop Mobile signer $EXPECTED_CERT_SHA256; refusing to release a build that cannot update installed users." >&2
+        exit 1
+    fi
 fi
 echo "[build-apk] Verifying APK manifest metadata..."
 "$AAPT2" dump badging "$APK_OUT" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|application-label:|native-code:)"

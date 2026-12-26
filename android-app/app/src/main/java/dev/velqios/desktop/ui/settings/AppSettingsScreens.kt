@@ -516,7 +516,7 @@ private fun UpdatesSection(
                     activeJob = null
                     busy = false
                     progress = null
-                    status = "Operation cancelled. No partial changes were applied."
+                    status = "Operation interrupted. Downloads resume on retry; the installed runtime is only swapped after verification."
                 }) { Text("Cancel") }
             }
         }
@@ -616,7 +616,7 @@ private fun RepairSection(
                         activeJob = null
                         busy = false
                         progress = null
-                        repairMsg = "Repair cancelled."
+                        repairMsg = "Repair interrupted. Retry to resume the verified download."
                     }) { Text("Cancel") }
                 }
             }

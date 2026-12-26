@@ -170,19 +170,30 @@ create_snapshot() {
         local -a files=(bin/velqi-* lib/libvelqi.so* lib/aarch64-linux-gnu/libvelqi.so* share/velqi share/applications/velqi*.desktop share/themes/Velqi*)
         if [ "${#files[@]}" -eq 0 ]; then
             echo "[velqi-android-update] No Velqi desktop files found in ${PREFIX_DIR} to snapshot." >&2
-            exit 1
+            return 1
         fi
         tar -czf "$snap.part" "${files[@]}"
-    )
-    tar -tzf "$snap.part" >/dev/null
+    ) || { rm -f "$snap.part"; return 1; }
+    tar -tzf "$snap.part" >/dev/null || { rm -f "$snap.part"; return 1; }
     mv "$snap.part" "$snap"
     # Keep last 3 verified snapshots to conserve Android storage
     ls -1t "${BACKUP_DIR}"/velqi-snapshot-*.tar.gz 2>/dev/null | tail -n +4 | xargs -r rm -f
 }
 
+validate_tar_entries() {
+    # Reject absolute or parent-escaping entries before extracting anywhere.
+    local entry
+    while IFS= read -r entry; do
+        case "$entry" in
+            /*|../*|*/../*|*/..) echo "[velqi-android-update] Refusing unsafe archive entry: $entry" >&2; return 1 ;;
+        esac
+    done < <(tar -tzf "$1")
+}
+
 install_verified_overlay() {
     local archive="$1" target_ver="$2"
     tar -tzf "$archive" >/dev/null
+    validate_tar_entries "$archive" || return 1
     echo in_progress > "$STATE_DIR/update.state"
     tar --no-overwrite-dir -xzf "$archive" -C "$PREFIX_DIR" --strip-components=1
     mkdir -p "${PREFIX_DIR}/share/velqi"
@@ -252,6 +263,7 @@ cmd_rollback() {
         echo "[velqi-android-update] Snapshot archive $(basename "$latest") is corrupted and cannot be restored." >&2
         return 1
     fi
+    validate_tar_entries "$latest" || return 1
     echo "PROGRESS:60:Restoring snapshot $(basename "$latest")..."
     echo "[velqi-android-update] Restoring userspace snapshot: $(basename "$latest")..."
     tar --no-overwrite-dir -xzf "$latest" -C "$PREFIX_DIR" || return 1
@@ -262,6 +274,10 @@ cmd_rollback() {
     fi
     command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "${PREFIX_DIR}/share/applications" 2>/dev/null || true
     command -v ldconfig >/dev/null 2>&1 && ldconfig 2>/dev/null || true
+    if ! verify_core_files 1; then
+        echo "[velqi-android-update] Snapshot restored but core files still fail integrity checks." >&2
+        return 1
+    fi
     echo "$(date -u +%FT%TZ) rollback $(basename "$latest") -> ${restored_ver}" >> "$STATE_DIR/history"
     echo "RESTORED_VERSION=${restored_ver}"
     echo "PROGRESS:100:Restored version ${restored_ver}."
@@ -298,6 +314,8 @@ cmd_repair() {
 
     echo "PROGRESS:50:Downloading verified release bundle (v${next})..."
     ota_download "$url" "$sha" "$file"
+    echo "PROGRESS:65:Creating rollback snapshot before repair..."
+    create_snapshot || echo "[velqi-android-update] No snapshot possible (no intact desktop files); continuing repair." >&2
     echo "PROGRESS:75:Restoring verified desktop components..."
     install_verified_overlay "$file" "$next"
     rm -f "$file"

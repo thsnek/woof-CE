@@ -2,21 +2,20 @@
 
 ## Trust and channels
 
-The standalone app and Debian ARM64 Termux desktop check the selected channel when opening Software Updates. Users can repeat the check manually. Neither needs a resident update daemon. Stable, Beta and Development are independently signed. All three initially carry 0.2.2, an early pre-alpha. The channel name describes the distribution track, not production readiness.
+The standalone app and Debian ARM64 Termux desktop check the selected channel when opening Software Updates. Users can repeat the check manually. Neither needs a resident update daemon. Stable, Beta and Development are independently signed. All three initially carry 0.2.3, an early pre-alpha. The channel name describes the distribution track, not production readiness.
 
 The clients try these HTTPS endpoints in order, replacing stable with beta or development as selected.
 
-1. https://updates.velqios.dev/v1/stable.json
-2. https://velqios.dev/v1/stable.json
-3. https://raw.githubusercontent.com/thsnek/velqios/velqi-updates/v1/stable.json
+1. https://velqios.dev/v1/stable.json
+2. https://raw.githubusercontent.com/thsnek/velqios/velqi-updates/v1/stable.json
 
-The first hostname needs a domain change. On the Render static site serving velqios.dev, add updates.velqios.dev as a custom domain. In Porkbun replace the parked updates CNAME pointing to pixie.porkbun.com. Leave the apex and mail records alone.
+updates.velqios.dev is not queried yet: it returned HTTP 403 on 2026-12-26 because the domain change below has not been done, and clients must not burn time on a dead endpoint. Add it as the first endpoint only after it serves the signed envelope over HTTPS. The hostname needs a domain change. On the Render static site serving velqios.dev, add updates.velqios.dev as a custom domain. In Porkbun replace the parked updates CNAME pointing to pixie.porkbun.com. Leave the apex and mail records alone.
 
 | Type | Host | Target | TTL |
 |---|---|---|---|
 | CNAME | updates | velqios.dev. | 300 |
 
-Verify domain ownership and certificate issuance in Render. Check all three JSON paths over HTTPS before treating the first endpoint as live. The fallback endpoints use the same public key. If Render requires a direct service target, use the specific onrender.com hostname displayed in that service's custom domain settings.
+Verify domain ownership and certificate issuance in Render. Check the JSON path over HTTPS before adding it to the client endpoint list. The fallback endpoints use the same public key. If Render requires a direct service target, use the specific onrender.com hostname displayed in that service's custom domain settings.
 
 ## Wire format
 
@@ -28,14 +27,14 @@ The full archive is for first setup. An installed standalone desktop uses a patc
 
 ## Publishing
 
-1. Build the Android workflow on the intended commit. Download both CI ZIPs. Compare SHA-256 against the Actions artifact digests before extraction. Check the two archive checksums. In the runtime artifact directory run bash /path/to/scripts/ota/prepare-android.sh 0.2.2. This also creates the standalone patch and runtime-assets.txt.
+1. Build the Android workflow on the intended commit. Download both CI ZIPs. Compare SHA-256 against the Actions artifact digests before extraction. Check the two archive checksums. In the runtime artifact directory run bash /path/to/scripts/ota/prepare-android.sh 0.2.3. This also creates the standalone patch and runtime-assets.txt.
 2. Sign the unsigned APK offline with Android build-tools apksigner, alias velqi. Supply the password through a protected local file. Run apksigner verify --verbose --print-certs and compare the SHA-256 certificate fingerprint with the one in the Android install guide. Verify package ID and version with aapt2. Never upload keystores, passwords, private keys or the unsigned build to Releases.
-3. Create a draft android-v0.2.2 release on that commit. Upload the signed APK, runtime, patch, overlay and SHA-256 files. Add the signed APK filename, byte count and SHA-256 to runtime-assets.txt on one space-separated line. Verify each record against the draft asset metadata. Use new immutable filenames and tags for future releases.
+3. Create a draft android-v0.2.3 release on that commit. Upload the signed APK, runtime, patch, overlay and SHA-256 files. Add the signed APK filename, byte count and SHA-256 to runtime-assets.txt on one space-separated line. Verify each record against the draft asset metadata. Use new immutable filenames and tags for future releases.
 4. Sign each desired channel separately. The following command illustrates a single synchronized release. For independent releases retain the unchanged records and versions, including their original URLs. Update the publishing script's synchronized version arguments accordingly before mixed-version publication.
 
 ```sh
 python3 scripts/ota/sign-android.py runtime-assets.txt /secure/ota.pem feeds \
-  --version 0.2.2 --code 203 --extracted "$(jq -r .runtime.extracted_bytes velqi-android-apk-manifest.json)" \
+  --version 0.2.3 --code 204 --extracted "$(jq -r .runtime.extracted_bytes velqi-android-apk-manifest.json)" \
   --channel stable --notes "Android desktop and runtime fixes"
 jq -r .payload feeds/stable.json | base64 -d > payload
 jq -r .signature feeds/stable.json | base64 -d > signature

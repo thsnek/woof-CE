@@ -6,6 +6,7 @@
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <memory>
 #include <QJsonDocument>
@@ -472,7 +473,7 @@ QWidget *SettingsWindow::buildAndroidUpdatesPage() {
     progBar->setFixedHeight(18);
     progBar->hide();
 
-    auto *actionBar = new QHBoxLayout();
+    auto *actionBar = new QGridLayout();
     actionBar->setSpacing(8);
     auto *checkBtn = new Velqi::Button(QStringLiteral("Check Updates"), Velqi::Button::Filled, statusCard);
     auto *installBtn = new Velqi::Button(QStringLiteral("Install Update"), Velqi::Button::Tonal, statusCard);
@@ -481,11 +482,11 @@ QWidget *SettingsWindow::buildAndroidUpdatesPage() {
     installBtn->setEnabled(false);
     cancelBtn->hide();
     apkBtn->hide();
-    actionBar->addWidget(checkBtn);
-    actionBar->addWidget(installBtn);
-    actionBar->addWidget(cancelBtn);
-    actionBar->addWidget(apkBtn);
-    actionBar->addStretch(1);
+    actionBar->addWidget(checkBtn, 0, 0);
+    actionBar->addWidget(installBtn, 0, 1);
+    actionBar->addWidget(cancelBtn, 1, 0);
+    actionBar->addWidget(apkBtn, 1, 1);
+    actionBar->setColumnStretch(2, 1);
 
     sl->addWidget(statusTitle);
     sl->addWidget(statusDetail);
@@ -650,8 +651,8 @@ QWidget *SettingsWindow::buildAndroidUpdatesPage() {
 
             const QString out = *acc;
             if (es == QProcess::CrashExit) {
-                statusTitle->setText(QStringLiteral("Operation cancelled"));
-                statusDetail->setText(QStringLiteral("No partial changes were applied. You can retry safely at any time."));
+                statusTitle->setText(QStringLiteral("Operation interrupted"));
+                statusDetail->setText(QStringLiteral("The operation was stopped before it finished. Downloads resume on retry; if an install was interrupted, run Verify & Repair to restore a verified state."));
                 (*refreshStatus)();
                 return;
             }

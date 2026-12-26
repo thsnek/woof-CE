@@ -60,7 +60,7 @@ class RuntimeInstaller(
         set(value) = settings.edit().putString("channel",value).apply()
 
     suspend fun downloadApk(m:VelqiReleaseManifest, report:(InstallProgress)->Unit) = withContext(Dispatchers.IO) {
-        runCatching {
+        try { Result.success(run {
             val a = m.apk
             val file = File(context.cacheDir,"updates/"+a.filename)
             downloadWithResume(a.url,file,a.sizeBytes,report)
@@ -77,7 +77,8 @@ class RuntimeInstaller(
             val uri = androidx.core.content.FileProvider.getUriForFile(context,context.packageName+".updates",file)
             android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive")
                 .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
+        }) } catch (ce: CancellationException) { throw ce }
+          catch (t: Throwable) { Result.failure(t) }
     }
 
     fun loadSavedStage(): InstallStage {
@@ -105,9 +106,7 @@ class RuntimeInstaller(
         val selected = channel
         val urls = listOf(
             "https://velqios.dev/v1/$selected.json",
-            "https://raw.githubusercontent.com/thsnek/velqios/velqi-updates/v1/$selected.json",
-            "https://github.com/thsnek/velqios/releases/latest/download/velqi-android-$selected.json",
-            "https://github.com/thsnek/velqios/releases/download/android-v0.2.2/velqi-android-$selected.json"
+            "https://raw.githubusercontent.com/thsnek/velqios/velqi-updates/v1/$selected.json"
         )
         var lastError: Throwable? = null
         val useIncremental = !forceFullRuntime && paths.isRuntimeInstalled()
@@ -117,7 +116,7 @@ class RuntimeInstaller(
                     connectTimeout = 15_000
                     readTimeout = 20_000
                     instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "VelqiDesktop-Android/0.2.2")
+                    setRequestProperty("User-Agent", "VelqiDesktop-Android/0.2.3")
                 }
                 try {
                     val code = conn.responseCode
@@ -154,7 +153,11 @@ class RuntimeInstaller(
         paths.ensureBaseDirs()
         var currentStage = InstallStage.FETCHING_MANIFEST
         try {
-            val missingBase = !File(paths.rootfsDir, "bin/sh").exists() || !File(paths.rootfsDir, "usr/bin/Xtigervnc").exists()
+            // Repair must restore any missing/corrupted component, so a broken
+            // installation always uses the full verified runtime; the small
+            // patch only carries Velqi files and cannot fix e.g. openbox.
+            val missingBase = !File(paths.rootfsDir, "bin/sh").exists() || !File(paths.rootfsDir, "usr/bin/Xtigervnc").exists() ||
+                (forceRepair && paths.isRuntimeInstalled() && verifyInstallationIntegrity().isNotEmpty())
             onProgress(InstallProgress(InstallStage.FETCHING_MANIFEST, "Checking the signed release channel…", 0f))
             val manifest = fetchReleaseManifest(forceFullRuntime = forceRepair && missingBase).getOrElse { err ->
                 val msg = "Could not load signed release metadata (${err.message}). " +
@@ -211,7 +214,7 @@ class RuntimeInstaller(
             }
 
             currentStage = InstallStage.EXTRACTING
-            extractRuntimeArchive(archiveFile, onProgress, manifest.runtime.version)
+            extractRuntimeArchive(archiveFile, onProgress, manifest.runtime.version) { isActive }
             saveCheckpoint(InstallStage.EXTRACTING, archiveFile.absolutePath, manifest.runtime.sha256, manifest.runtime.version)
 
             currentStage = InstallStage.CONFIGURING
@@ -291,7 +294,7 @@ class RuntimeInstaller(
 
             currentStage = InstallStage.EXTRACTING
             check(!paths.isRuntimeInstalled()) { "Local archives require a fresh install" }
-            extractRuntimeArchive(localFile, onProgress)
+            extractRuntimeArchive(localFile, onProgress) { isActive }
 
             currentStage = InstallStage.CONFIGURING
             finalizeConfiguration(File(paths.rootfsDir,"etc/velqi/version").readText().trim(), onProgress)
@@ -359,7 +362,7 @@ class RuntimeInstaller(
             connectTimeout = 20_000
             readTimeout = 30_000
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "VelqiDesktop-Android/0.2.2")
+            setRequestProperty("User-Agent", "VelqiDesktop-Android/0.2.3")
             if (existingBytes > 0L) {
                 setRequestProperty("Range", "bytes=$existingBytes-")
             }
@@ -431,7 +434,12 @@ class RuntimeInstaller(
         }
     }
 
-    private fun extractRuntimeArchive(archive: File, onProgress: (InstallProgress) -> Unit, expectedVersion:String?=null) {
+    private fun extractRuntimeArchive(
+        archive: File,
+        onProgress: (InstallProgress) -> Unit,
+        expectedVersion: String? = null,
+        shouldContinue: () -> Boolean = { true }
+    ) {
         val staging = paths.rootfsStagingDir
         if (staging.exists()) staging.removeTree()
         staging.mkdirs()
@@ -458,6 +466,7 @@ class RuntimeInstaller(
         TarArchiveInputStream(GzipCompressorInputStream(countingStream)).use { tar ->
             val buf = ByteArray(65536)
             while (true) {
+                if (!shouldContinue()) throw CancellationException("Extraction cancelled before any swap; installed runtime untouched")
                 val entry: TarArchiveEntry = tar.nextEntry ?: break
                 val cleanName = entry.name.removePrefix("./").removePrefix("/")
                 if (cleanName.isBlank() || cleanName.contains("..")) continue
@@ -529,6 +538,7 @@ class RuntimeInstaller(
             check(file.parentFile!!.canonicalFile.toPath().startsWith(staging.canonicalFile.toPath()))
             if (java.nio.file.Files.isSymbolicLink(file.toPath())) java.nio.file.Files.delete(file.toPath())
         }
+        if (!shouldContinue()) throw CancellationException("Cancelled before swap; installed runtime untouched")
         // Atomic swap with rollback preservation (never touches userHomeDir!)
         if (paths.rootfsDir.exists() && paths.rootfsBackupDir.exists()) paths.rootfsBackupDir.removeTree()
         if (paths.rootfsDir.exists()) {
