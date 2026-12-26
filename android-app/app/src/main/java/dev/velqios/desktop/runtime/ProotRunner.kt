@@ -46,6 +46,14 @@ class ProotRunner(
             "-b", "${paths.sharedStorageBridgeDir.absolutePath}:/root/storage"
         )
 
+        val resolver=File(paths.runDir,"resolv.conf")
+        if(resolver.exists()) cmd+=listOf("-b",resolver.path+":/etc/resolv.conf")
+        if(File(paths.runDir,"resolver").exists() && File(paths.rootfsDir,"usr/lib/aarch64-linux-gnu/libnss_velqi.so.2").isFile) {
+            val nss=File(paths.runDir,"nsswitch.conf")
+            nss.writeText(File(paths.rootfsDir,"etc/nsswitch.conf").readText()
+                .replace(Regex("(?m)^hosts:.*$"),"hosts: files velqi"))
+            cmd+=listOf("-b",nss.path+":/etc/nsswitch.conf")
+        }
         // Expose Android shared internal storage readably if accessible
         val extStorage = runCatching { Environment.getExternalStorageDirectory() }.getOrNull()
         if (extStorage != null && extStorage.exists() && extStorage.canRead()) {
@@ -63,11 +71,13 @@ class ProotRunner(
             "VELQI_ANDROID=1",
             "VELQI_STANDALONE_APK=1",
             "VELQI_RUNTIME=standalone-apk",
-            "VELQI_APK_VERSION=${dev.velqios.desktop.BuildConfig.VERSION_NAME}",
-            "VELQI_APK_VERSION_CODE=${dev.velqios.desktop.BuildConfig.VERSION_CODE}",
             "VELQI_HOST_IPC_DIR=/run/velqi/host-ipc",
+            "VELQI_APK_CODE="+dev.velqios.desktop.BuildConfig.VERSION_CODE,
+            "VELQI_APK_VERSION="+dev.velqios.desktop.BuildConfig.VERSION_NAME,
+            "VELQI_APK_VERSION_CODE="+dev.velqios.desktop.BuildConfig.VERSION_CODE,
+            "VELQI_SNAPSHOT="+if(RuntimeInstaller(context).hasRollbackSnapshot()) "1" else "0",
             "VELQI_GEOMETRY=${width}x${height}",
-            "VELQI_SCALE=1.0",
+            "VELQI_SCALE=${if (snap.autoScale) "1.0" else (snap.manualScalePercent / 100.0)}",
             "VELQI_RENDERER=${snap.renderer.key}",
             "/usr/bin/velqi-apk-session"
         )

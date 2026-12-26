@@ -243,7 +243,7 @@ bool SettingsWindow::isNarrowMode() const {
 
 void SettingsWindow::updateResponsiveLayout() {
     const bool narrow = isNarrowMode();
-    m_menuBtn->setVisible(narrow);
+    m_menuBtn->hide();
     m_compactBar->setVisible(narrow && !m_compactShowingNav);
     if (narrow) {
         m_navHost->setMinimumWidth(0);

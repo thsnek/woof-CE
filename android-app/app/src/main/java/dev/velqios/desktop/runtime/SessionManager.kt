@@ -43,6 +43,8 @@ data class SessionUiState(
 )
 
 sealed interface HostUiEvent {
+    data class Caret(val position:Float):HostUiEvent
+    data class Maintenance(val action:String):HostUiEvent
     data object ToggleKeyboard : HostUiEvent
     data object SessionStopped : HostUiEvent
 }
@@ -66,6 +68,7 @@ object SessionManager {
     private val userRequestedStop = AtomicBoolean(false)
     @Volatile private var prootProcess: Process? = null
     @Volatile private var supervisorThread: Thread? = null
+    private var resolver:AndroidResolver?=null
     private var audioBridge: AudioBridge? = null
     private var hostIpc: HostIpcServer? = null
     @Volatile private var displayBridge: DisplayBridge? = null
@@ -177,6 +180,11 @@ object SessionManager {
             startedAtMs = System.currentTimeMillis()
         )
         appendLog("Launching VelqiOS Desktop (${desiredW}x${desiredH})...")
+
+        resolver?.close()
+        resolver=runCatching { AndroidResolver(appContext,paths).also { service ->
+            try { service.start() } catch(e:Exception) { service.close(); throw e }
+        } }.onFailure { appendLog("Android DNS unavailable: "+it.message) }.getOrNull()
 
         // Start Host IPC watcher
         hostIpc?.stop()
@@ -336,6 +344,8 @@ object SessionManager {
         audioBridge = null
         hostIpc?.stop()
         hostIpc = null
+        resolver?.close()
+        resolver=null
         paths.x11SocketFile.delete()
         paths.audioSocketFile.delete()
     }
@@ -350,6 +360,8 @@ object SessionManager {
                 }
                 appContext.startActivity(intent)
             }
+            "caret" -> cmd.arg.toFloatOrNull()?.takeIf { it in 0f..1f }?.let { _events.tryEmit(HostUiEvent.Caret(it)) }
+            "maintenance" -> if(cmd.arg in listOf("apk","repair","rollback","apply")) _events.tryEmit(HostUiEvent.Maintenance(cmd.arg))
             "toggle_keyboard" -> _events.tryEmit(HostUiEvent.ToggleKeyboard)
             "stop_session" -> stopSession()
         }

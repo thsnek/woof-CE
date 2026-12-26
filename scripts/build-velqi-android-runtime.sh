@@ -3,7 +3,7 @@
 # for the standalone Velqi Desktop Android APK (dev.velqios.desktop).
 #
 # Output:
-#   out/velqi-android-runtime-0.2.3-arm64.tar.gz (+ .sha256)
+#   out/velqi-android-runtime-0.2.4-arm64.tar.gz (+ .sha256)
 #   out/velqi-android-apk-manifest.json
 #
 # Contents:
@@ -12,11 +12,11 @@
 #   - Openbox window manager + Qt5 runtime + Fonts + Mesa/software fallback
 #   - PulseAudio daemon (configured to stream 48kHz stereo S16LE over AF_UNIX to Android AudioTrack)
 #   - Firefox ESR default browser + lightweight utilities (jq, curl, xclip, xinput, unzip, p7zip)
-#   - Shared Velqi Desktop 0.2.3 ARM64 binaries (reusing out/velqi-desktop-android-0.2.3-arm64.tar.gz)
+#   - Shared Velqi Desktop 0.2.4 ARM64 binaries (reusing out/velqi-desktop-android-0.2.4-arm64.tar.gz)
 #   - /usr/bin/velqi-apk-session entrypoint (launched by PRoot inside dev.velqios.desktop)
 set -euo pipefail
 
-VELQI_VERSION="0.2.3"
+VELQI_VERSION="0.2.4"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${VELQI_OUT_DIR:-${REPO_ROOT}/out}"
 SYSROOT_BASE="${VELQI_ARM64_RUNTIME_ROOT:-/tmp/velqi-android-apk-rootfs}"
@@ -228,6 +228,8 @@ sudo chmod 755 "${SYSROOT_BASE}/usr/bin/velqi-apk-session"
 sudo rm -f "${SYSROOT_BASE}/usr/bin/qemu-aarch64-static" "${SYSROOT_BASE}/.velqi-runtime-ready"
 
 echo "[runtime-arm64] Packaging ${RUNTIME_TAR}..."
+sudo rm -f "$SYSROOT_BASE/etc/resolv.conf"
+echo "# DNS supplied by Android" | sudo tee "$SYSROOT_BASE/etc/resolv.conf" >/dev/null
 sudo tar --numeric-owner -czf "$RUNTIME_TAR" -C "$SYSROOT_BASE" .
 sudo chown "$(id -u):$(id -g)" "$RUNTIME_TAR"
 (cd "$OUT_DIR" && sha256sum "${RUNTIME_NAME}.tar.gz" > "${RUNTIME_NAME}.tar.gz.sha256")
@@ -242,7 +244,7 @@ sudo touch "${SYSROOT_BASE}/.velqi-runtime-ready"
 cat > "${OUT_DIR}/velqi-android-apk-manifest.json" <<EOF
 {
   "version": "${VELQI_VERSION}",
-  "version_code": 204,
+  "version_code": 205,
   "package_name": "dev.velqios.desktop.mobile",
   "arch": "arm64-v8a",
   "min_sdk": 29,
@@ -263,12 +265,12 @@ cat > "${OUT_DIR}/velqi-android-apk-manifest.json" <<EOF
   },
   "apk": {
     "version": "${VELQI_VERSION}",
-    "version_code": 204,
+    "version_code": 205,
     "filename": "velqi-desktop-${VELQI_VERSION}-arm64.apk",
     "url": "https://github.com/thsnek/velqios/releases/download/android-v${VELQI_VERSION}/velqi-desktop-${VELQI_VERSION}-arm64.apk"
   },
   "built_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-  "release_notes": "Velqi Desktop 0.2.3 standalone Android APK (arm64-v8a): integrated PRoot, embedded X11 display engine, PulseAudio Android bridge, Material 3 setup and settings."
+  "release_notes": "Velqi Desktop 0.2.4 standalone Android APK (arm64-v8a): integrated PRoot, embedded X11 display engine, PulseAudio Android bridge, Material 3 setup and settings."
 }
 EOF
 

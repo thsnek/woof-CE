@@ -481,7 +481,7 @@ QString Theme::buildStyleSheet() const {
         }
         QPushButton:hover, QToolButton:hover, QComboBox:hover { background-color: %6; }
         QPushButton:checked, QToolButton:checked { background-color: %2; color: %3; }
-        QPushButton:focus, QToolButton:focus { border-color: %5; }
+        QPushButton:focus, QToolButton:focus { border-color: %8; }
         QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QComboBox {
             background-color: %4;
             color: %1;

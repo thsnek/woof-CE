@@ -8,6 +8,7 @@ import dev.velqios.desktop.data.VelqiReleaseManifest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
@@ -54,13 +55,13 @@ class RuntimeInstaller(
     private val paths: RuntimePaths = RuntimePaths(context),
     private val prefs: VelqiPrefs = VelqiPrefs(context)
 ) {
+    private val tree=RuntimeTree(paths.filesDir)
     val settings = context.getSharedPreferences("updates",Context.MODE_PRIVATE)
-    var channel:String
-        get() = settings.getString("channel", "stable") ?: "stable"
-        set(value) = settings.edit().putString("channel",value).apply()
+    val channel = "stable"
+    suspend fun repairFromGitHub(report:(InstallProgress)->Unit) = installFromGitHub(true,report)
 
     suspend fun downloadApk(m:VelqiReleaseManifest, report:(InstallProgress)->Unit) = withContext(Dispatchers.IO) {
-        try { Result.success(run {
+        runCatching {
             val a = m.apk
             val file = File(context.cacheDir,"updates/"+a.filename)
             downloadWithResume(a.url,file,a.sizeBytes,report)
@@ -77,8 +78,7 @@ class RuntimeInstaller(
             val uri = androidx.core.content.FileProvider.getUriForFile(context,context.packageName+".updates",file)
             android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive")
                 .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-        }) } catch (ce: CancellationException) { throw ce }
-          catch (t: Throwable) { Result.failure(t) }
+        }
     }
 
     fun loadSavedStage(): InstallStage {
@@ -102,21 +102,17 @@ class RuntimeInstaller(
         paths.installStateFile.writeText(obj.toString(2))
     }
 
-    suspend fun fetchReleaseManifest(forceFullRuntime: Boolean = false): Result<VelqiReleaseManifest> = withContext(Dispatchers.IO) {
+    suspend fun fetchReleaseManifest(): Result<VelqiReleaseManifest> = withContext(Dispatchers.IO) {
         val selected = channel
-        val urls = listOf(
-            "https://velqios.dev/v1/$selected.json",
-            "https://raw.githubusercontent.com/thsnek/velqios/velqi-updates/v1/$selected.json"
-        )
+        val urls = listOf("https://velqios.dev","https://raw.githubusercontent.com/thsnek/velqios/velqi-updates").map { "$it/v1/$selected.json" }
         var lastError: Throwable? = null
-        val useIncremental = !forceFullRuntime && paths.isRuntimeInstalled()
         for (urlStr in urls) {
             runCatching {
                 val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 15_000
                     readTimeout = 20_000
                     instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "VelqiDesktop-Android/0.2.3")
+                    setRequestProperty("User-Agent", "VelqiDesktop-Android/0.2.4")
                 }
                 try {
                     val code = conn.responseCode
@@ -124,25 +120,21 @@ class RuntimeInstaller(
                         error("HTTP $code from $urlStr")
                     }
                     val body = conn.inputStream.bufferedReader().use { it.readText() }
-                    return@withContext Result.success(context.readRelease(body, selected, useIncremental).also { settings.edit().putLong("checked-$selected", System.currentTimeMillis()).apply() })
+                    return@withContext Result.success(context.readRelease(body, selected, tree.hasBase()).also { settings.edit().putLong("checked-$selected", System.currentTimeMillis()).apply() })
                 } finally {
                     conn.disconnect()
                 }
             }.onFailure { lastError = it }
         }
-        Result.failure(lastError ?: IllegalStateException("Unable to fetch signed release metadata"))
+        Result.failure(lastError ?: IllegalStateException("Unable to fetch GitHub Releases manifest"))
     }
 
     /**
-     * Full resumable online installation or verified repair from GitHub Releases.
+     * Full resumable online installation from GitHub Releases.
      * Resumes partial downloads with HTTP Range and rechecks integrity on every retry.
      */
-    suspend fun repairFromGitHub(
-        onProgress: (InstallProgress) -> Unit
-    ): Result<Unit> = installFromGitHub(forceRepair = true, onProgress = onProgress)
-
     suspend fun installFromGitHub(
-        forceRepair: Boolean = false,
+        repair:Boolean=false,
         onProgress: (InstallProgress) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
         synchronized(SessionManager) {
@@ -153,14 +145,9 @@ class RuntimeInstaller(
         paths.ensureBaseDirs()
         var currentStage = InstallStage.FETCHING_MANIFEST
         try {
-            // Repair must restore any missing/corrupted component, so a broken
-            // installation always uses the full verified runtime; the small
-            // patch only carries Velqi files and cannot fix e.g. openbox.
-            val missingBase = !File(paths.rootfsDir, "bin/sh").exists() || !File(paths.rootfsDir, "usr/bin/Xtigervnc").exists() ||
-                (forceRepair && paths.isRuntimeInstalled() && verifyInstallationIntegrity().isNotEmpty())
             onProgress(InstallProgress(InstallStage.FETCHING_MANIFEST, "Checking the signed release channel…", 0f))
-            val manifest = fetchReleaseManifest(forceFullRuntime = forceRepair && missingBase).getOrElse { err ->
-                val msg = "Could not load signed release metadata (${err.message}). " +
+            val manifest = fetchReleaseManifest().getOrElse { err ->
+                val msg = "Could not load release manifest from GitHub Releases (${err.message}). " +
                     "You can retry or import a local velqi-android-runtime-*.tar.gz file."
                 onProgress(
                     InstallProgress(
@@ -174,9 +161,7 @@ class RuntimeInstaller(
             }
 
             val archiveFile = File(paths.downloadDir, manifest.runtime.filename)
-            if (!forceRepair) {
-                check(newerVersion(manifest.runtime.version, prefs.runtimeVersion)) { "No newer runtime" }
-            }
+            check(newerVersion(manifest.runtime.version,tree.version()) || ((repair || !paths.isRuntimeInstalled()) && manifest.runtime.version==tree.version())) { "No newer runtime" }
             run {
                 currentStage = InstallStage.DOWNLOADING
                 downloadWithResume(manifest.runtime.url, archiveFile, manifest.runtime.sizeBytes, onProgress)
@@ -214,7 +199,7 @@ class RuntimeInstaller(
             }
 
             currentStage = InstallStage.EXTRACTING
-            extractRuntimeArchive(archiveFile, onProgress, manifest.runtime.version) { isActive }
+            extractRuntimeArchive(archiveFile, onProgress, manifest.runtime.version)
             saveCheckpoint(InstallStage.EXTRACTING, archiveFile.absolutePath, manifest.runtime.sha256, manifest.runtime.version)
 
             currentStage = InstallStage.CONFIGURING
@@ -293,8 +278,8 @@ class RuntimeInstaller(
             }
 
             currentStage = InstallStage.EXTRACTING
-            check(!paths.isRuntimeInstalled()) { "Local archives require a fresh install" }
-            extractRuntimeArchive(localFile, onProgress) { isActive }
+            check(!tree.hasBase()) { "Local archives require a fresh install" }
+            extractRuntimeArchive(localFile, onProgress)
 
             currentStage = InstallStage.CONFIGURING
             finalizeConfiguration(File(paths.rootfsDir,"etc/velqi/version").readText().trim(), onProgress)
@@ -362,7 +347,7 @@ class RuntimeInstaller(
             connectTimeout = 20_000
             readTimeout = 30_000
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "VelqiDesktop-Android/0.2.3")
+            setRequestProperty("User-Agent", "VelqiDesktop-Android/0.2.4")
             if (existingBytes > 0L) {
                 setRequestProperty("Range", "bytes=$existingBytes-")
             }
@@ -434,119 +419,11 @@ class RuntimeInstaller(
         }
     }
 
-    private fun extractRuntimeArchive(
-        archive: File,
-        onProgress: (InstallProgress) -> Unit,
-        expectedVersion: String? = null,
-        shouldContinue: () -> Boolean = { true }
-    ) {
-        val staging = paths.rootfsStagingDir
-        if (staging.exists()) staging.removeTree()
-        staging.mkdirs()
-
-        val totalArchiveBytes = archive.length().coerceAtLeast(1L)
-        var fileCount = 0
-        var lastReportMs = 0L
-
-        if (paths.isRuntimeInstalled()) {
-            onProgress(InstallProgress(InstallStage.EXTRACTING,"Staging installed applications and settings"))
-            val base = paths.rootfsDir.toPath()
-            java.nio.file.Files.walk(base).use { stream ->
-                stream.forEach { src ->
-                    if (src != base) {
-                        val dest = staging.toPath().resolve(base.relativize(src))
-                        if (java.nio.file.Files.isSymbolicLink(src)) Os.symlink(java.nio.file.Files.readSymbolicLink(src).toString(),dest.toString())
-                        else if (java.nio.file.Files.isDirectory(src)) java.nio.file.Files.createDirectory(dest)
-                        else if (java.nio.file.Files.isRegularFile(src)) java.nio.file.Files.copy(src,dest,java.nio.file.StandardCopyOption.COPY_ATTRIBUTES)
-                    }
-                }
-            }
-        }
-        val countingStream = CountingInputStream(BufferedInputStream(FileInputStream(archive), 65536))
-        TarArchiveInputStream(GzipCompressorInputStream(countingStream)).use { tar ->
-            val buf = ByteArray(65536)
-            while (true) {
-                if (!shouldContinue()) throw CancellationException("Extraction cancelled before any swap; installed runtime untouched")
-                val entry: TarArchiveEntry = tar.nextEntry ?: break
-                val cleanName = entry.name.removePrefix("./").removePrefix("/")
-                if (cleanName.isBlank() || cleanName.contains("..")) continue
-                val outFile = File(staging, cleanName)
-
-                require(outFile.parentFile!!.canonicalFile.toPath().startsWith(staging.canonicalFile.toPath()))
-                if (java.nio.file.Files.isSymbolicLink(outFile.toPath())) java.nio.file.Files.delete(outFile.toPath())
-
-                when {
-                    entry.isDirectory -> {
-                        outFile.mkdirs()
-                    }
-                    entry.isSymbolicLink -> {
-                        outFile.parentFile?.mkdirs()
-                        if (outFile.exists()) check(outFile.delete())
-                        runCatching { Os.symlink(entry.linkName, outFile.absolutePath) }
-                    }
-                    entry.isLink -> {
-                        outFile.parentFile?.mkdirs()
-                        val target = File(staging, entry.linkName.removePrefix("./").removePrefix("/"))
-                        if (outFile.exists()) check(outFile.delete())
-                        require(target.canonicalFile.toPath().startsWith(staging.canonicalFile.toPath()))
-                        runCatching { Os.link(target.absolutePath, outFile.absolutePath) }
-                            .onFailure { runCatching { Os.symlink(target.absolutePath, outFile.absolutePath) } }
-                    }
-                    entry.isFile -> {
-                        outFile.parentFile?.mkdirs()
-                        if (outFile.exists()) check(outFile.delete())
-                        FileOutputStream(outFile).use { fos ->
-                            while (true) {
-                                val n = tar.read(buf)
-                                if (n <= 0) break
-                                fos.write(buf, 0, n)
-                            }
-                        }
-                        val mode = entry.mode
-                        if ((mode and 0b001_001_001) != 0) {
-                            outFile.setExecutable(true, false)
-                        }
-                        outFile.setReadable(true, false)
-                    }
-                }
-                fileCount++
-                val now = System.currentTimeMillis()
-                if (now - lastReportMs >= 200L) {
-                    lastReportMs = now
-                    val frac = (countingStream.bytesRead.toFloat() / totalArchiveBytes).coerceIn(0f, 1f)
-                    onProgress(
-                        InstallProgress(
-                            stage = InstallStage.EXTRACTING,
-                            detail = "Extracting ARM64 rootfs ($fileCount items)...",
-                            fraction = frac,
-                            extractedFiles = fileCount
-                        )
-                    )
-                }
-            }
-        }
-
-        for (rel in listOf("usr/bin/velqi-shell","usr/bin/velqi-apk-session","usr/bin/Xtigervnc","etc/velqi/version")) {
-            val f = File(staging,rel)
-            check(f.isFile && f.canonicalFile.toPath().startsWith(staging.canonicalFile.toPath())) { "Missing runtime file $rel" }
-        }
-        val installed = File(staging,"etc/velqi/version").readText().trim()
-        require(installed.matches(Regex("[0-9]{1,8}([.][0-9]{1,8}){2}")) &&
-                (expectedVersion==null || expectedVersion==installed)) { "Runtime version mismatch" }
-        for (rel in listOf("etc/hosts","etc/resolv.conf","etc/velqi/android-runtime","run/velqi","tmp","root")) {
-            val file = File(staging,rel)
-            check(file.parentFile!!.canonicalFile.toPath().startsWith(staging.canonicalFile.toPath()))
-            if (java.nio.file.Files.isSymbolicLink(file.toPath())) java.nio.file.Files.delete(file.toPath())
-        }
-        if (!shouldContinue()) throw CancellationException("Cancelled before swap; installed runtime untouched")
-        // Atomic swap with rollback preservation (never touches userHomeDir!)
-        if (paths.rootfsDir.exists() && paths.rootfsBackupDir.exists()) paths.rootfsBackupDir.removeTree()
-        if (paths.rootfsDir.exists()) {
-            check(paths.rootfsDir.renameTo(paths.rootfsBackupDir))
-        }
-        if (!staging.renameTo(paths.rootfsDir)) {
-            if (paths.rootfsBackupDir.exists()) paths.rootfsBackupDir.renameTo(paths.rootfsDir)
-            error("Failed moving staged rootfs into place")
+    private suspend fun extractRuntimeArchive(archive:File, onProgress:(InstallProgress)->Unit, expectedVersion:String?=null) {
+        val context=kotlinx.coroutines.currentCoroutineContext()
+        tree.install(archive,expectedVersion,{context.ensureActive()}) { count,percent ->
+            onProgress(InstallProgress(InstallStage.EXTRACTING,
+                if(count<0) "Staging installed applications" else "Extracted $count items",percent,extractedFiles=count))
         }
     }
 
@@ -556,7 +433,7 @@ class RuntimeInstaller(
 
         // Ensure Android-friendly resolv.conf inside rootfs
         val etcDir = File(paths.rootfsDir, "etc").apply { mkdirs() }
-        if (!File(etcDir,"resolv.conf").exists()) File(etcDir, "resolv.conf").writeText("nameserver 1.1.1.1\nnameserver 8.8.8.8\n")
+        File(etcDir,"resolv.conf").writeText("# Bound to Android network at launch\n")
         if (!File(etcDir,"hosts").exists()) File(etcDir, "hosts").writeText("127.0.0.1 localhost velqi-android\n::1 localhost\n")
 
         // Mark standalone APK mode
@@ -575,72 +452,38 @@ class RuntimeInstaller(
         if (!paths.rootfsBackupDir.exists()) prefs.syncLinuxDesktopConfigs()
     }
 
-    fun hasRollbackSnapshot(): Boolean = paths.rootfsBackupDir.isDirectory &&
-        File(paths.rootfsBackupDir, "usr/bin/velqi-shell").exists()
+    fun hasRollbackSnapshot() = tree.canRollback()
 
-    fun rollbackRuntime(): Result<Unit> = runCatching { synchronized(SessionManager) {
-        check(!SessionManager.busy() && !SessionManager.updating.get()) { "Stop desktop and retry" }
-        check(hasRollbackSnapshot()) { "No previous runtime snapshot available for rollback." }
-        val tmp = File(paths.filesDir, "rootfs.rollback-tmp")
-        if (tmp.exists()) tmp.removeTree()
-        if (paths.rootfsDir.exists()) check(paths.rootfsDir.renameTo(tmp)) { "Failed moving current rootfs" }
-        if (!paths.rootfsBackupDir.renameTo(paths.rootfsDir)) {
-            tmp.renameTo(paths.rootfsDir)
-            error("Failed restoring previous runtime snapshot")
+    fun rollbackRuntime(): Result<Unit> = runCatching {
+        synchronized(SessionManager) {
+            check(!SessionManager.busy() && SessionManager.updating.compareAndSet(false,true)) { "Stop desktop and retry" }
         }
-        prefs.runtimeVersion = File(paths.rootfsDir,"etc/velqi/version").readText().trim()
-        tmp.removeTree()
-        Unit
-        }
-    }
-
-    private fun isValidElf(file: File): Boolean {
-        if (!file.isFile || file.length() < 16L) return false
-        return runCatching {
-            val magic = ByteArray(4)
-            FileInputStream(file).use { it.read(magic) == 4 } &&
-                magic[0] == 0x7f.toByte() && magic[1] == 'E'.code.toByte() &&
-                magic[2] == 'L'.code.toByte() && magic[3] == 'F'.code.toByte()
-        }.getOrDefault(false)
+        try {
+            tree.rollback()
+            prefs.runtimeVersion = tree.version()
+            settings.edit().putString("history", ("Restored "+tree.version()+" · "+java.util.Date()+"\n"+settings.getString("history","").orEmpty()).take(1000)).apply()
+        } finally { SessionManager.updating.set(false) }
     }
 
     fun verifyInstallationIntegrity(): List<String> {
         val issues = mutableListOf<String>()
         if (!paths.prootBinary.canExecute()) issues += "Bundled ARM64 PRoot engine (libproot.so) missing or non-executable"
         if (!paths.prootLoaderBinary.exists()) issues += "Bundled PRoot loader (libproot-loader.so) missing"
-        if (!paths.rootfsDir.isDirectory) {
-            issues += "Linux runtime rootfs directory missing"
-            return issues
-        }
-        val requiredScripts = listOf("bin/sh", "usr/bin/velqi-apk-session", "etc/velqi/version")
-        for (rel in requiredScripts) {
-            val f = File(paths.rootfsDir, rel)
-            if (!f.exists() || f.length() == 0L) {
-                issues += "Missing or empty runtime file: /$rel"
-            }
-        }
-        val requiredElf = listOf(
+        if (!paths.rootfsDir.isDirectory) issues += "Linux runtime rootfs directory missing"
+        val required = listOf(
+            "bin/sh",
             "usr/bin/Xtigervnc",
             "usr/bin/openbox",
             "usr/bin/velqi-shell",
             "usr/bin/velqi-settings",
             "usr/bin/velqi-files",
             "usr/bin/velqi-terminal",
-            "usr/bin/velqi-store",
-            "usr/bin/velqi-updates"
+            "usr/bin/velqi-apk-session"
         )
-        for (rel in requiredElf) {
-            val f = File(paths.rootfsDir, rel)
-            if (!f.exists()) {
+        for (rel in required) {
+            if (!File(paths.rootfsDir, rel).exists()) {
                 issues += "Missing runtime component: /$rel"
-            } else if (!isValidElf(f)) {
-                issues += "Corrupted runtime binary: /$rel"
             }
-        }
-        val libA = File(paths.rootfsDir, "usr/lib/libvelqi.so")
-        val libB = File(paths.rootfsDir, "usr/lib/aarch64-linux-gnu/libvelqi.so")
-        if (!isValidElf(libA) && !isValidElf(libB)) {
-            issues += "Missing or corrupted shared library: libvelqi.so"
         }
         return issues
     }
@@ -710,28 +553,4 @@ class RuntimeInstaller(
         }
     }
 
-    private class CountingInputStream(private val delegate: InputStream) : InputStream() {
-        var bytesRead: Long = 0L
-            private set
-
-        override fun read(): Int {
-            val r = delegate.read()
-            if (r >= 0) bytesRead++
-            return r
-        }
-
-        override fun read(b: ByteArray, off: Int, len: Int): Int {
-            val n = delegate.read(b, off, len)
-            if (n > 0) bytesRead += n
-            return n
-        }
-
-        override fun close() = delegate.close()
-    }
-}
-
-private fun File.removeTree() {
-    if (java.nio.file.Files.isSymbolicLink(toPath())) { delete(); return }
-    if (isDirectory) listFiles()?.forEach { it.removeTree() }
-    check(!exists() || delete()) { "Cannot remove $name" }
 }

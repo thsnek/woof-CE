@@ -494,13 +494,6 @@ private fun UpdatesSection(
     androidx.compose.runtime.LaunchedEffect(channel) { refresh() }
     SettingsCard("Software Updates") {
         Text("Installed APK " + BuildConfig.VERSION_NAME + " · Runtime " + prefs.runtimeVersion.ifBlank { "Not installed" })
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (c in listOf("stable", "beta", "development")) {
-                OutlinedButton(enabled = !busy && c != channel, onClick = { installer.channel = c; channel = c }) {
-                    Text(if (c == channel) "✓ $c" else c)
-                }
-            }
-        }
         val checked = installer.settings.getLong("checked-$channel", 0)
         Text("Last successful check · " + if (checked == 0L) "Never" else java.util.Date(checked).toString())
         Text(status)

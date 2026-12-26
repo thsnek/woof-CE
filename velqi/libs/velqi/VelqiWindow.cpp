@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QEvent>
 #include <QKeyEvent>
+#include <QInputMethod>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -19,7 +20,34 @@
 
 namespace Velqi {
 
-static constexpr int kCornerRadius = 12;
+static constexpr int kCornerRadius = 10;
+
+// Application commands belong below the drag region. Keep natural control
+// sizes, reflowing whole controls when the available width changes.
+class CommandStrip final : public QHBoxLayout {
+public:
+    bool hasHeightForWidth() const override { return true; }
+    int heightForWidth(int w) const override { return arrange(QRect(0,0,w,0),false); }
+    QSize minimumSize() const override { return QSize(0,0); }
+    QSize sizeHint() const override { return QSize(0,heightForWidth(parentWidget()?parentWidget()->width():600)); }
+    void setGeometry(const QRect &r) override { QLayout::setGeometry(r); arrange(r,true); }
+private:
+    int arrange(QRect r,bool place) const {
+        int x=10,y=4,h=0;
+        const int right=qMax(1,r.width()-10);
+        for(int i=0;i<count();++i) {
+            auto *item=itemAt(i);
+            if(item->isEmpty()) continue;
+            QSize s=item->sizeHint().expandedTo(item->minimumSize());
+            s.setWidth(qMin(qMax(1,right-10),s.width()));
+            if(x>10 && x+s.width()>right){x=10;y+=h+6;h=0;}
+            h=qMax(h,s.height());
+            if(place) item->setGeometry(QRect(r.topLeft()+QPoint(x,y),s));
+            x+=s.width()+8;
+        }
+        return h ? y+h+6 : 0;
+    }
+};
 
 Window::Window(const QString &title, const QString &appIconKey,
                const QSize &defaultSize, QWidget *parent)
@@ -28,7 +56,24 @@ Window::Window(const QString &title, const QString &appIconKey,
     setMouseTracking(true);
     setWindowTitle(title);
     setWindowIcon(Icon::appIcon(appIconKey, 32));
-    setMinimumSize(320, 260);
+    setMinimumSize(qMin(320,workAreaRect().width()),qMin(260,workAreaRect().height()));
+    if (Platform::instance().isStandaloneApk()) {
+        // Report the caret, never its text. Only a vertical change needs a pan.
+        auto *timer=new QTimer(this);
+        timer->setSingleShot(true);
+        timer->setInterval(50);
+        connect(qApp,&QApplication::focusChanged,this,[timer](){timer->start();});
+        connect(QGuiApplication::inputMethod(),&QInputMethod::cursorRectangleChanged,this,[timer](){timer->start();});
+        connect(timer,&QTimer::timeout,this,[this,last=-1]() mutable {
+            auto *w=QApplication::focusWidget();
+            if(!w || w->window()!=this || !w->testAttribute(Qt::WA_InputMethodEnabled)) {last=-1; return;}
+            const QRect cursor=w->inputMethodQuery(Qt::ImCursorRectangle).toRect();
+            const int y=w->mapToGlobal(cursor.isValid()?cursor.center():w->rect().center()).y();
+            const int h=QGuiApplication::primaryScreen()->geometry().height();
+            if(y!=last && h>0) Platform::instance().sendHostCommand("caret",QString::number(double(y)/h));
+            last=y;
+        });
+    }
 
     // Clamp initial size cleanly to available display work area (supports phone portrait, 800x600 & desktop)
     const QRect wa = workAreaRect();
@@ -65,7 +110,7 @@ Window::Window(const QString &title, const QString &appIconKey,
     m_titleLabel = new QLabel(title, m_header);
     m_titleLabel->setFont(Theme::instance().font(TypeRole::TitleMedium));
 
-    m_headerExtra = new QHBoxLayout();
+    m_headerExtra = Platform::instance().isAndroid() ? new CommandStrip() : new QHBoxLayout();
     m_headerExtra->setContentsMargins(0, 0, 0, 0);
     m_headerExtra->setSpacing(6);
 
@@ -85,7 +130,9 @@ Window::Window(const QString &title, const QString &appIconKey,
     hlay->addWidget(m_iconLabel);
     hlay->addWidget(m_titleLabel);
     hlay->addSpacing(4);
-    hlay->addLayout(m_headerExtra, 1);
+    m_titleLabel->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    if(Platform::instance().isAndroid()) hlay->setStretch(1,1);
+    else hlay->addLayout(m_headerExtra, 1);
     hlay->addWidget(m_minBtn);
     hlay->addWidget(m_maxBtn);
     hlay->addWidget(m_closeBtn);
@@ -98,12 +145,19 @@ Window::Window(const QString &title, const QString &appIconKey,
     m_content->setMouseTracking(true);
 
     root->addWidget(m_header);
+    if(Platform::instance().isAndroid()) {
+        auto *strip=new QWidget(this);
+        strip->setLayout(m_headerExtra);
+        strip->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
+        root->addWidget(strip);
+    }
     root->addWidget(m_divider);
     if (Platform::instance().isAndroid()) {
         // Allow the content's layout minimum to exceed the rotated viewport.
         auto *viewport = new QScrollArea(this);
         viewport->setWidgetResizable(true);
         viewport->setFrameShape(QFrame::NoFrame);
+        Platform::installTouchScroll(viewport);
         viewport->setWidget(m_content);
         root->addWidget(viewport, 1);
     } else root->addWidget(m_content, 1);
@@ -240,6 +294,8 @@ void Window::updateRoundedMask() {
 
 void Window::resizeEvent(QResizeEvent *event) {
     QWidget::resizeEvent(event);
+    m_maxBtn->setToolTip(m_snap==Maximized ? "Restore" : "Maximize");
+    m_maxBtn->setIconName(m_snap==Maximized ? "restore" : "maximize");
     const bool compact = isCompactLayout();
     if (compact != m_lastCompact) {
         m_lastCompact = compact;
