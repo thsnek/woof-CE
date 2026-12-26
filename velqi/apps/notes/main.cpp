@@ -48,7 +48,7 @@ public:
         root->setSpacing(0);
 
         auto *rail = new Velqi::Surface(Velqi::Surface::Low, 0, contentWidget());
-        rail->setFixedWidth(width()<640 ? 155 : 246);
+        rail->setFixedWidth(246);
         auto *rl = new QVBoxLayout(rail);
         rl->setContentsMargins(12, 10, 12, 12);
         rl->setSpacing(8);
@@ -99,7 +99,11 @@ public:
         m_editor->setStyleSheet(QStringLiteral("background: transparent; border: none; padding: 6px 0;"));
         swl->addWidget(m_editor, 1);
 
+        m_metaLbl->setWordWrap(true);
         root->addWidget(studioWrap, 1);
+        m_rail=rail;
+        m_studio=swl;
+        adaptEditor();
 
         connect(newBtn, &QAbstractButton::clicked, this, &NotesWindow::createNote);
         connect(delBtn, &QAbstractButton::clicked, this, &NotesWindow::deleteCurrent);
@@ -248,6 +252,19 @@ private:
     QString m_notesDir;
     QString m_currentPath;
     Velqi::SearchBar *m_search = nullptr;
+    QWidget *m_rail=nullptr;
+    QVBoxLayout *m_studio=nullptr;
+    void adaptEditor() {
+        if(!m_rail) return;
+        const bool narrow=width()<640;
+        m_rail->setFixedWidth(narrow ? qBound(142,width()/3,190) : 246);
+        const int inset=narrow ? 12 : 32;
+        m_studio->setContentsMargins(inset,14,inset,12);
+    }
+    void resizeEvent(QResizeEvent *event) override {
+        Velqi::Window::resizeEvent(event);
+        adaptEditor();
+    }
     QListWidget *m_list = nullptr;
     QLineEdit *m_titleEdit = nullptr;
     QLabel *m_metaLbl = nullptr;

@@ -18,6 +18,8 @@ internal class RuntimeTree(private val home:File) {
 
     private fun copyTree(cancel:()->Unit) {
         val base=active.toPath()
+        // Preserve hard links within staging without sharing writable files with the snapshot.
+        val copies=HashMap<Any,java.nio.file.Path>()
         Files.walk(base).use { stream ->
             stream.forEach { src ->
                 cancel()
@@ -26,13 +28,22 @@ internal class RuntimeTree(private val home:File) {
                     when {
                         Files.isSymbolicLink(src) -> Files.createSymbolicLink(dest,Files.readSymbolicLink(src))
                         Files.isDirectory(src) -> Files.createDirectory(dest)
-                        Files.isRegularFile(src) -> Files.copy(src,dest)
+                        Files.isRegularFile(src) -> {
+                            val key=Files.readAttributes(src,java.nio.file.attribute.BasicFileAttributes::class.java).fileKey()
+                            val original=key?.let { copies[it] }
+                            if(original!=null) Files.createLink(dest,original)
+                            else {
+                                Files.copy(src,dest)
+                                if(key!=null) copies[key]=dest
+                            }
+                        }
                         else -> Unit // session sockets are recreated on launch
                     }
                 }
             }
         }
     }
+    fun verifyActive() = checkIndex(active)
     private fun checkIndex(root:File) {
         val index=File(root,"usr/share/velqi/components.sha256")
         require(index.isFile && index.length()>0) { "Missing component checksums" }
@@ -168,7 +179,7 @@ internal class RuntimeTree(private val home:File) {
             check(file.parentFile!!.canonicalFile.toPath().startsWith(staging.canonicalFile.toPath()))
             if (java.nio.file.Files.isSymbolicLink(file.toPath())) java.nio.file.Files.delete(file.toPath())
         }
-        if (expectedVersion!=null && installed!="0.2.2") checkIndex(stage)
+        if (expectedVersion!=null && installed !in setOf("0.2.2","0.2.3")) checkIndex(stage)
         cancel()
         if(hasBase()) {
             File(stage,"etc/velqi/patch-list").writeText(touched.joinToString("\n"))

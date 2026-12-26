@@ -425,7 +425,7 @@ QWidget *SettingsWindow::buildAndroidUpdatesPage() {
     QVBoxLayout *l=nullptr;
     auto *page=makeScrollPage(m_stack,&l);
     const bool apk=Velqi::Platform::instance().isStandaloneApk();
-    l->addWidget(makePageTitle("Updates & Maintenance","Check for signed releases and maintain this desktop.",page));
+    l->addWidget(makePageTitle("Updates & Maintenance","VelqiOS Desktop",page));
     auto *log=new QPlainTextEdit(page);
     log->setReadOnly(true);
     log->setMinimumHeight(155);
@@ -442,16 +442,29 @@ QWidget *SettingsWindow::buildAndroidUpdatesPage() {
     auto *repair=new Velqi::Button("Verify and repair desktop files",Velqi::Button::Outlined,page);
     auto *restore=new Velqi::Button("Restore previous desktop",Velqi::Button::Outlined,page);
     auto *cancel=new Velqi::Button("Cancel download",Velqi::Button::Outlined,page);
-    for(auto *button:{check,install,app,repair,restore,cancel}) l->addWidget(button);
+    for(auto *button:{check,install,app,cancel}) l->addWidget(button,0,Qt::AlignLeft);
+    install->hide();
+    app->hide();
+    auto *maintenance=new Velqi::Button("Recovery",Velqi::Button::Text,page);
+    l->addWidget(maintenance,0,Qt::AlignLeft);
+    for(auto *button:{repair,restore}) {
+        l->addWidget(button,0,Qt::AlignLeft);
+        button->hide();
+    }
     auto *hint=new QLabel(page);
     hint->setWordWrap(true);
     l->addWidget(hint);
     auto *details=new Velqi::Button("Diagnostics",Velqi::Button::Outlined,page);
-    l->addWidget(details);
+    l->addWidget(details,0,Qt::AlignLeft);
     l->addWidget(log);
     log->hide();
     connect(details,&QAbstractButton::clicked,page,[=]{log->setVisible(log->isHidden());});
-    app->setVisible(apk);
+    hint->hide();
+    connect(maintenance,&QAbstractButton::clicked,page,[=] {
+        const bool open=hint->isHidden();
+        for(auto *button:{repair,restore}) button->setVisible(open);
+        hint->setVisible(open);
+    });
     app->setEnabled(false);
     install->setEnabled(false);
     cancel->hide();
@@ -489,6 +502,8 @@ QWidget *SettingsWindow::buildAndroidUpdatesPage() {
             if(!ok) log->show();
             install->setEnabled(ok && bridge && action=="check" && text.contains("UPDATE_AVAILABLE="));
             app->setEnabled(ok && bridge && text.contains("APK_AVAILABLE="));
+            install->setVisible(install->isEnabled());
+            app->setVisible(apk && app->isEnabled());
             if(!ok) log->appendPlainText("Operation stopped or failed. Check the details and retry.");
             proc->deleteLater();
         };

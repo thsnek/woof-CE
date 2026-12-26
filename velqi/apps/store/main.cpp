@@ -231,7 +231,7 @@ private:
 
         QDialog dlg(this);
         dlg.setWindowTitle(QStringLiteral("Repository Configuration"));
-        dlg.setMinimumWidth(460);
+        dlg.setMinimumWidth(qMin(460,qMax(0,width()-40)));
         auto *lay = new QVBoxLayout(&dlg);
         lay->setContentsMargins(18, 16, 18, 16);
         lay->setSpacing(10);
@@ -342,7 +342,7 @@ private:
     void showDetails(const StorePkg &pkg) {
         QDialog dialog(this);
         dialog.setWindowTitle(pkg.name);
-        dialog.resize(560, 480);
+        dialog.resize(qMin(width()-24,560),qMin(height()-24,480));
         auto *layout = new QVBoxLayout(&dialog);
         auto *heading = new QLabel(pkg.name);
         heading->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::HeadlineMedium));

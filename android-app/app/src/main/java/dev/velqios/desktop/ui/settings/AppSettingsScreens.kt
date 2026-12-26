@@ -583,7 +583,7 @@ private fun RepairSection(
 
     SettingsCard("Verify & repair installation") {
         if (issues.isEmpty()) {
-            Text("All core PRoot, X11, and VelqiOS Desktop components passed integrity checks.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+            Text("Core files present. Verify to check desktop file contents.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
         } else {
             issues.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
         }
@@ -599,9 +599,13 @@ private fun RepairSection(
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(enabled = !busy, onClick = {
-                    prefs.syncLinuxDesktopConfigs()
-                    issues = installer.verifyInstallationIntegrity()
-                    repairMsg = if (issues.isEmpty()) "Integrity verification passed (0 issues)." else "Detected ${issues.size} issue(s). Tap Repair from Signed Release to restore missing or corrupted files."
+                    activeJob=scope.launch {
+                        busy=true
+                        try {
+                            issues=installer.verifyComponents()
+                            repairMsg=if(issues.isEmpty()) "Desktop checksums verified." else "Verification incomplete. See details above."
+                        } finally { busy=false }
+                    }
                 }) { Text("Verify integrity") }
                 if (busy && activeJob != null) {
                     OutlinedButton(onClick = {
@@ -620,8 +624,8 @@ private fun RepairSection(
                     SessionManager.stopForMaintenance()
                     installer.repairFromGitHub { progress = it }
                         .onSuccess {
-                            issues = installer.verifyInstallationIntegrity()
-                            repairMsg = if (issues.isEmpty()) "Repair complete! All core components verified intact. Personal files in /root were preserved."
+                            issues = installer.verifyComponents()
+                            repairMsg = if (issues.isEmpty()) "Desktop files restored and verified."
                             else "Repair finished but ${issues.size} issue(s) remain."
                         }
                         .onFailure {

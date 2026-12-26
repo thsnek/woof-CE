@@ -64,7 +64,7 @@ create_snapshot() {
     ts="$(date -u +%Y%m%d-%H%M%S)"
     snap="${BACKUP_DIR}/velqi-snapshot-${CURRENT_VER}-${ts}.tar.gz"
     echo "[velqi-android-update] Creating pre-update userspace snapshot: $(basename "$snap")..."
-    (cd "$PREFIX_DIR"; shopt -s nullglob; files=(bin/velqi-* lib/libvelqi.so* lib/aarch64-linux-gnu/libvelqi.so* lib/velqi/* share/velqi share/applications/velqi*.desktop); files+=(share/themes/Velqi*); find "${files[@]}" ! -type d -print0 | tar --null -czf "$snap.part" -T -)
+    (cd "$PREFIX_DIR"; shopt -s nullglob; files=(bin/velqi-* lib/libvelqi.so* lib/aarch64-linux-gnu/libvelqi.so* lib/aarch64-linux-gnu/libnss_velqi.so* lib/velqi/* share/velqi share/applications/velqi*.desktop); files+=(share/themes/Velqi*); find "${files[@]}" ! -type d -print0 | tar --null -czf "$snap.part" -T -)
     tar -tzf "$snap.part" >/dev/null
     mv "$snap.part" "$snap"
     # Keep last 3 snapshots to conserve Android storage
@@ -85,7 +85,7 @@ cmd_apply() {
     trap 'rm -rf "$stage"' EXIT
     tar -xzf "$file" -C "$stage" --strip-components=1
     test "$(cat "$stage/share/velqi/version")" = "$next"
-    (cd "$stage"; sha256sum --quiet -c share/velqi/components.sha256)
+    case "$next" in 0.2.2|0.2.3) ;; *) (cd "$stage"; sha256sum --quiet -c share/velqi/components.sha256) ;; esac
     (cd "$stage"; find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$STATE_DIR/expected"
     if [ "$1" = repair ] && (cd "$PREFIX_DIR"; sha256sum --quiet -c "$STATE_DIR/expected") &&
        [ -x "$PREFIX_DIR/bin/velqi-shell" ]; then

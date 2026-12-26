@@ -465,6 +465,10 @@ class RuntimeInstaller(
         } finally { SessionManager.updating.set(false) }
     }
 
+    suspend fun verifyComponents() = withContext(Dispatchers.IO) {
+        verifyInstallationIntegrity() + listOfNotNull(runCatching { tree.verifyActive() }.exceptionOrNull()?.let { it.message ?: "Checksum verification failed" })
+    }
+
     fun verifyInstallationIntegrity(): List<String> {
         val issues = mutableListOf<String>()
         if (!paths.prootBinary.canExecute()) issues += "Bundled ARM64 PRoot engine (libproot.so) missing or non-executable"
