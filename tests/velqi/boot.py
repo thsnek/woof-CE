@@ -113,6 +113,10 @@ def boot(disk, dest, iso=None, firmware=None):
         if iso:
             args.extend(["-cdrom",str(iso),"-boot","d"])
         if firmware:
+            serial = str(Path(temp)/"serial")
+            log = dest/(disk.stem+"-disk.log")
+            args[-2:] = ["-chardev", f"socket,id=console,path={serial},server=on,wait=off,logfile={log}",
+                         "-serial", "chardev:console"]
             variables = Path(temp)/"vars.fd"
             shutil.copyfile(firmware.replace("_CODE_", "_VARS_"), variables)
             args.extend(["-drive",f"if=pflash,unit=0,format=raw,readonly=on,file={firmware}",
@@ -129,7 +133,9 @@ def boot(disk, dest, iso=None, firmware=None):
                         break
                     except (FileNotFoundError, ConnectionRefusedError):
                         time.sleep(.1)
-                yield Monitor(sock,dest)
+                monitor = Monitor(sock, dest)
+                monitor.serial = str(Path(temp)/"serial")
+                yield monitor
             finally:
                 proc.terminate()
                 proc.wait(timeout=20)
@@ -178,7 +184,28 @@ def main():
             vm.wait("disk-only","first-time setup")
     try:
         with boot(opts.qcow2,dest,firmware="/usr/share/OVMF/OVMF_CODE_4M.fd") as vm:
-            vm.wait("uefi","first-time setup",90)
+            try:
+                vm.wait("uefi","first-time setup",55)
+            finally:
+                # Read diagnostics from the disposable VM's local serial console.
+                with socket.socket(socket.AF_UNIX) as tty:
+                    tty.settimeout(10)
+                    tty.connect(vm.serial)
+                    tty.sendall(b"\r")
+                    time.sleep(1)
+                    tty.sendall(b"export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root DISPLAY=:0; "
+                                b"cat /proc/fb /sys/class/graphics/fb0/virtual_size; "
+                                b"ls /dev/dri /dev/fb*; tail -40 /tmp/xerrs.log; "
+                                b"tail -80 /var/log/Xorg.0.log; xrandr --query; locale -a; "
+                                b"velqi-pkg list-json | jq -r '.[] | select(.category==\"Games\") | [.name,.installed_version] | @tsv'; "
+                                b"echo CHECKS_DONE\r")
+                    output = b""
+                    while b"\nCHECKS_DONE" not in output:
+                        chunk = tty.recv(8192)
+                        if not chunk:
+                            break
+                        output += chunk
+                    print(output.decode(errors="replace"))
     finally:
         print("Firmware serial tail:", (dest/(opts.qcow2.stem+"-disk.log")).read_bytes()[-1200:])
 
