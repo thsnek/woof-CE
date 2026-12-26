@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate minimalist 1024x768 GRUB2 background PNG matching Velqi OS 0.2.0 identity."""
+"""Generate minimalist 1024x768 GRUB2 background PNG matching Velqi OS 0.2.1 identity."""
 import os
 import sys
 from PIL import Image, ImageDraw, ImageFont
@@ -42,13 +42,13 @@ def load_reg(size):
             return ImageFont.truetype(p, size)
     return ImageFont.load_default()
 
-draw.text((74, 15), "Velqi OS 0.2.0", fill=(236, 238, 242), font=load_font(22))
+draw.text((74, 15), "Velqi OS 0.2.1", fill=(236, 238, 242), font=load_font(22))
 draw.text((W - 295, 20), "Hybrid BIOS + UEFI Boot Manager", fill=(154, 159, 169), font=load_reg(14))
 
 # Subtle bottom footer bar
 draw.line([(0, H - 40), (W, H - 40)], fill=(48, 52, 60), width=1)
 draw.rectangle([0, H - 39, W, H], fill=(26, 27, 32))
-draw.text((36, H - 28), "Velqi OS 0.2.0  ·  Enter: Boot  ·  e: Edit Parameters  ·  c: Console", fill=(140, 145, 156), font=load_reg(13))
+draw.text((36, H - 28), "Velqi OS 0.2.1  ·  Enter: Boot  ·  e: Edit Parameters  ·  c: Console", fill=(140, 145, 156), font=load_reg(13))
 
 img.save(OUT, "PNG", optimize=True)
 print(f"Generated {OUT} ({os.path.getsize(OUT)} bytes)")

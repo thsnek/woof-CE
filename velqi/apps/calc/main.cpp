@@ -141,6 +141,7 @@ protected:
         if (isDown())  bg = Velqi::Theme::blend(bg, fg, 0.16);
 
         const qreal rad = (m_role == Sci) ? 9.0 : 13.0;
+        if (hasFocus()) border = m_role == Equals ? p.onPrimary : p.primary;
         pt.setPen(border.alpha() > 0 ? QPen(border, 0.8) : Qt::NoPen);
         pt.setBrush(bg);
         pt.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), rad, rad);

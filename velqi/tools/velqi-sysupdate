@@ -8,7 +8,7 @@ fi
 [ -f /etc/velqi/repo.conf ] && . /etc/velqi/repo.conf
 [ -f /etc/velqi/update.conf ] && . /etc/velqi/update.conf
 
-VELQI_VERSION="${VELQI_VERSION:-0.2.0}"
+VELQI_VERSION="${VELQI_VERSION:-0.2.1}"
 VELQI_CHANNEL="${CHANNEL:-${VELQI_CHANNEL:-stable}}"
 SYSTEM_CHANNEL_URL="${SYSTEM_CHANNEL_URL:-https://thsnek.github.io/woof-CE/repo/system/channel-${VELQI_CHANNEL}.json}"
 SYSTEM_CHANNEL_SIG_URL="${SYSTEM_CHANNEL_SIG_URL:-${SYSTEM_CHANNEL_URL}.sig}"
@@ -93,7 +93,13 @@ set menu_color_highlight=black/light-gray
 if loadfont /boot/grub/fonts/unicode.pf2 ; then
   set gfxmode=auto
   set gfxpayload=keep
-  insmod all_video
+  # Keep firmware and framebuffer geometry in sync on EFI.
+  if [ "\$grub_platform" = "efi" ]; then
+    insmod efi_gop
+    set gfxmode=1280x800,auto
+  else
+    insmod all_video
+  fi
   insmod gfxterm
   insmod png
   terminal_output gfxterm

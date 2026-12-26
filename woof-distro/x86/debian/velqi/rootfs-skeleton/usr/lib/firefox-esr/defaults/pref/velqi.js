@@ -1,4 +1,4 @@
-// Velqi OS 0.2.0 Firefox ESR defaults (low-RAM & software-rendering friendly)
+// Velqi OS 0.2.1 Firefox ESR defaults (low-RAM & software-rendering friendly)
 pref("dom.ipc.processCount", 2);
 pref("browser.cache.disk.smart_size.enabled", false);
 pref("browser.cache.disk.capacity", 131072);

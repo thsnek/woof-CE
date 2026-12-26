@@ -1,9 +1,9 @@
 NAME="Velqi OS"
-VERSION="0.2.0"
+VERSION="0.2.1"
 ID=velqi
 ID_LIKE=debian
-PRETTY_NAME="Velqi OS 0.2.0"
-VERSION_ID="0.2.0"
+PRETTY_NAME="Velqi OS 0.2.1"
+VERSION_ID="0.2.1"
 HOME_URL="https://thsnek.github.io/woof-CE/"
 SUPPORT_URL="https://github.com/thsnek/woof-CE"
 BUG_REPORT_URL="https://github.com/thsnek/woof-CE/issues"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# velqi-pkg: Verified package manager for Velqi OS 0.2.0 (.velqipkg + arch checks + deps + progress + MIME)
+# velqi-pkg: Verified package manager for Velqi OS 0.2.1 (.velqipkg + arch checks + deps + progress + MIME)
 set -euo pipefail
 
 CONF="/etc/velqi/repo.conf"
@@ -17,7 +17,9 @@ BIN_DIR="${VELQI_BIN_DIR:-/usr/local/bin}"
 DESKTOP_DIR="${VELQI_DESKTOP_DIR:-/usr/local/share/applications}"
 SEED_INDEX="${VELQI_SEED_INDEX:-/usr/share/velqi/repo-seed/index.json}"
 
-HOST_ARCH="$(uname -m)"
+CATALOG="${VELQI_CATALOG:-/usr/share/velqi/catalog.tsv}"
+HOST_ARCH="$(dpkg --print-architecture)"
+case "$HOST_ARCH" in amd64) HOST_ARCH=x86_64 ;; i386) HOST_ARCH=i686 ;; esac
 mkdir -p "$STATE_DIR" "$APPS_DIR" "$BIN_DIR" "$DESKTOP_DIR"
 
 arch_matches() {
@@ -25,7 +27,7 @@ arch_matches() {
     case "$pkg_arch" in
         all|any|noarch|"") return 0 ;;
         x86_64|amd64) [ "$HOST_ARCH" = "x86_64" ] && return 0 ;;
-        i386|i686|x86) [ "$HOST_ARCH" = "i686" ] || [ "$HOST_ARCH" = "i386" ] || [ "$HOST_ARCH" = "x86_64" ] && return 0 ;;
+        i386|i686|x86) [ "$HOST_ARCH" = "i686" ] || [ "$HOST_ARCH" = "i386" ] && return 0 ;;
         arm64|aarch64) [ "$HOST_ARCH" = "aarch64" ] && return 0 ;;
     esac
     return 1
@@ -74,6 +76,15 @@ EOF
 }
 
 cmd_update() {
+    echo "PROGRESS:5:Refreshing Debian package lists..."
+    apt-get -o APT::Update::Error-Mode=any update
+    # A failed optional feed must never replace the last verified index.
+    if ! (set -e; "$0" refresh-feed); then
+        echo "Warning: optional feed unavailable. Keeping previous catalog and refreshed Debian packages." >&2
+    fi
+}
+
+update_feed() {
     local tmp_idx tmp_sig
     tmp_idx="$(mktemp)"
     tmp_sig="$(mktemp)"
@@ -105,59 +116,61 @@ active_index_file() {
     fi
 }
 
-cmd_list_json() {
+# Combine the signed optional feed with the image's curated Debian names.
+# Never use seed versions, sizes or architecture claims for Debian packages.
+catalog() {
     local idx
     idx="$(active_index_file)"
-    if [ -z "$idx" ]; then
-        echo "[]"
-        return 0
-    fi
-
-    local installed_json="{}"
-    for m in "${APPS_DIR}"/*/manifest.json; do
-        [ -f "$m" ] || continue
-        local id ver
-        id="$(jq -r '.id // empty' "$m")"
-        ver="$(jq -r '.version // empty' "$m")"
-        if [ -n "$id" ]; then
-            installed_json="$(jq -n --argjson cur "$installed_json" --arg k "$id" --arg v "$ver" '$cur + {($k): $v}')"
-        fi
-    done
-
-    # Also detect installed Debian packages referenced by deb_package entries
-    if command -v dpkg-query >/dev/null 2>&1; then
-        local tmp_debs
-        tmp_debs="$(mktemp)"
-        jq -r '.packages[] | select(.deb_package != null and .deb_package != "") | "\(.id)\t\(.deb_package)"' "$idx" > "$tmp_debs"
-        while IFS= read -r line; do
-            local pid debpkg dver
-            pid="${line%%	*}"
-            debpkg="${line#*	}"
-            [ -n "$debpkg" ] || continue
-            dver="$(dpkg-query -W -f='${Version}' "$debpkg" 2>/dev/null || true)"
-            if [ -n "$dver" ]; then
-                installed_json="$(jq -n --argjson cur "$installed_json" --arg k "$pid" --arg v "$dver" '$cur + {($k): $v}')"
-            fi
-        done < "$tmp_debs"
-        rm -f "$tmp_debs"
-    fi
-
-    jq --argjson inst "$installed_json" --arg harch "$HOST_ARCH" '
-        [.packages[] |
-            (.arch // "all") as $a |
-            . + {
-                installed_version: ($inst[.id] // ""),
-                arch: $a,
-                arch_compatible: (
-                    $a == "all" or $a == "any" or $a == "noarch" or
-                    ($harch == "x86_64" and ($a == "x86_64" or $a == "amd64" or $a == "i386" or $a == "i686")) or
-                    (($harch == "i686" or $harch == "i386") and ($a == "i386" or $a == "i686" or $a == "x86")) or
-                    ($harch == "aarch64" and ($a == "arm64" or $a == "aarch64"))
-                )
-            }
-        ]
-    ' "$idx"
+    [ -n "$idx" ] || idx=/dev/null
+    jq -n --slurpfile extra "$(dirname "$CATALOG")/appstream.json" --slurpfile feed "$idx" --rawfile names "$CATALOG" '
+        (($feed[0].packages // []) + [
+          $names | split("\n")[] | select(length>0) | split("\t") |
+          {id:.[0], deb_package:.[0], category:.[1], name:.[2]}
+        ]) | unique_by(.id) | map(. + ($extra[0][.deb_package // ""] // {}))'
 }
+
+cmd_list_json() (
+    local tmp arch
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    arch="$(dpkg --print-architecture)"
+    catalog > "$tmp/catalog"
+    jq -r '.[] | .deb_package // empty | select(test("^[a-z0-9][a-z0-9+.-]+$"))' "$tmp/catalog" > "$tmp/names"
+    mapfile -t names < "$tmp/names"
+    # One APT process selects policy candidates for the native architecture.
+    LC_ALL=C apt-cache --no-all-versions show "${names[@]}" > "$tmp/records"
+    dpkg-query -W -f='${Package}\t${Architecture}\t${db:Status-Status}\t${Version}\n' |
+        awk -F '\t' -v a="$arch" '($2==a || $2=="all") && $3=="installed" {print $1 "\t" $4}' > "$tmp/installed"
+    for m in "$APPS_DIR"/*/manifest.json; do
+        [ -f "$m" ] || continue
+        jq -r '[.id,.version]|@tsv' "$m" >> "$tmp/installed"
+    done
+    jq -nc --rawfile records "$tmp/records" --rawfile installed "$tmp/installed" \
+        --slurpfile data "$tmp/catalog" --arg arch "$arch" --arg host "$HOST_ARCH" '
+        ($installed | split("\n") | map(select(length>0)|split("\t")|{key:.[0],value:.[1]}) | from_entries) as $inst |
+        ($records | split("\n\n") | map(split("\n") |
+           map(select(test("^[A-Za-z0-9-]+: ")) | capture("^(?<key>[^:]+): (?<value>.*)$")) | from_entries |
+           select(.Filename and .Size and (.Architecture==$arch or .Architecture=="all")) |
+           {key:.Package,value:.}) | from_entries) as $apt |
+        $data[0][] |
+        if .deb_package then
+            $apt[.deb_package] as $p | select($p) |
+            . + {version:$p.Version, arch:$p.Architecture, size:($p.Size|tonumber),
+                 installed_version:($inst[.deb_package] // ""), description:$p.Description,
+                 maintainer:$p.Maintainer, homepage:$p.Homepage, dependencies:($p.Depends // "None")}
+        else
+            select((.arch // "all") as $a | [$host,$arch,"any","all","noarch"] | index($a)) |
+            . + {installed_version:($inst[.id] // "")}
+        end' > "$tmp/rows"
+    # Delegate Debian epoch, revision and tilde ordering to dpkg.
+    jq -r 'select(.installed_version != "") | [.id,.version,.installed_version] | @tsv' "$tmp/rows" |
+        while IFS=$'\t' read -r id candidate current; do
+            if dpkg --compare-versions "$candidate" gt "$current"; then echo "$id"; fi
+        done > "$tmp/updates"
+    jq -s --rawfile updates "$tmp/updates" '
+        map(.id as $id | . + {update_available: ($updates|split("\n")|index($id)!=null)})
+        | sort_by(.name|ascii_downcase)' "$tmp/rows"
+)
 
 link_installed_app() {
     local app_dir="$1"
@@ -214,7 +227,7 @@ cmd_install() {
     fi
 
     local pkg_json
-    pkg_json="$(jq -e --arg id "$id" '.packages[] | select(.id == $id)' "$idx")" || {
+    pkg_json="$(catalog | jq -e --arg id "$id" '.[] | select(.id == $id)')" || {
         echo "[velqi-pkg] ERROR: Package not found in catalog: $id" >&2
         exit 1
     }
@@ -227,7 +240,7 @@ cmd_install() {
     url="$(echo "$pkg_json" | jq -r '.url // empty')"
     sha="$(echo "$pkg_json" | jq -r '.sha256 // empty')"
 
-    if ! arch_matches "$pkg_arch"; then
+    if [ -z "$deb_pkg" ] && ! arch_matches "$pkg_arch"; then
         echo "[velqi-pkg] ERROR: Package '${name}' targets '${pkg_arch}', which is incompatible with this ${HOST_ARCH} system." >&2
         exit 1
     fi
@@ -249,9 +262,9 @@ cmd_install() {
             exit 1
         fi
         echo "PROGRESS:20:Updating Debian package lists..."
-        DEBIAN_FRONTEND=noninteractive apt-get update -qq
+        DEBIAN_FRONTEND=noninteractive apt-get -o APT::Update::Error-Mode=any update -qq
         echo "PROGRESS:55:Installing ${name} (${deb_pkg})..."
-        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$deb_pkg"
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove --no-install-recommends "$deb_pkg"
         echo "PROGRESS:100:Installed ${name}."
         echo "[velqi-pkg] Installed ${name} via Debian repository."
         return 0
@@ -296,10 +309,11 @@ cmd_remove() {
         echo "Usage: velqi-pkg remove <package-id>" >&2
         exit 1
     fi
+    [[ "$id" =~ ^[a-zA-Z0-9][a-zA-Z0-9.+_-]*$ ]] || return 1
     local idx deb_pkg=""
     idx="$(active_index_file)"
     if [ -n "$idx" ]; then
-        deb_pkg="$(jq -r --arg id "$id" '.packages[] | select(.id == $id) | .deb_package // empty' "$idx" 2>/dev/null || true)"
+        deb_pkg="$(catalog | jq -r --arg id "$id" '.[] | select(.id == $id) | .deb_package // empty' 2>/dev/null || true)"
     fi
     if [ -n "$deb_pkg" ] && command -v apt-get >/dev/null 2>&1; then
         echo "PROGRESS:40:Removing ${deb_pkg}..."
@@ -315,9 +329,9 @@ cmd_remove() {
 }
 
 cmd_upgrade() {
-    cmd_update || true
+    cmd_update
     local updates
-    updates="$(cmd_list_json | jq -r '.[] | select(.installed_version != "" and .installed_version != .version and .deb_package == null) | .id')"
+    updates="$(cmd_list_json | jq -r '.[] | select(.update_available) | .id')"
     if [ -z "$updates" ]; then
         echo "[velqi-pkg] All installed Store apps are up to date."
         return 0
@@ -334,6 +348,7 @@ cmd_sync_links() {
 }
 
 case "${1:-}" in
+    refresh-feed) update_feed ;;
     update)      cmd_update ;;
     list-json)   cmd_list_json ;;
     install)     cmd_install "${2:-}" ;;

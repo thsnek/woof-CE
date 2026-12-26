@@ -7,6 +7,8 @@
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QGridLayout>
+#include <QCheckBox>
 #include <QRegularExpression>
 #include <QScreen>
 #include <QSettings>
@@ -34,7 +36,7 @@ SysInfoSnapshot collectSystemInfo() {
 
     // 1. Version & channel
     QString ver = readFirstLine(QStringLiteral("/etc/velqi/version"));
-    if (ver.isEmpty()) ver = QStringLiteral("0.2.0");
+    if (ver.isEmpty()) ver = QStringLiteral("0.2.1");
     QString channel = QStringLiteral("stable");
     QFile uc(QStringLiteral("/etc/velqi/update.conf"));
     if (uc.open(QIODevice::ReadOnly)) {
@@ -52,7 +54,7 @@ SysInfoSnapshot collectSystemInfo() {
         else if (ln.startsWith(QLatin1String("BUILD_DATE="))) buildDate = ln.mid(11).trimmed().remove('"');
     }
     if (buildNum.isEmpty() && buildDate.isEmpty())
-        add(QStringLiteral("Build"), QStringLiteral("0.2.0 (Local / Development build)"));
+        add(QStringLiteral("Build"), QStringLiteral("0.2.1 (Local / Development build)"));
     else
         add(QStringLiteral("Build"), QStringLiteral("%1 (%2)").arg(buildNum.isEmpty() ? QStringLiteral("dev") : buildNum,
                                                                     buildDate.isEmpty() ? QStringLiteral("unknown date") : buildDate));
@@ -88,9 +90,9 @@ SysInfoSnapshot collectSystemInfo() {
             corePairs.insert(curPhys + ':' + curCore);
         }
     }
-    const int physical = corePairs.isEmpty() ? logical : corePairs.size();
+    const int physical = corePairs.size();
     add(QStringLiteral("Processor"), model.isEmpty() ? vendor : (vendor.isEmpty() ? model : QStringLiteral("%1 (%2)").arg(model, vendor)));
-    add(QStringLiteral("CPU Cores"), QStringLiteral("%1 physical / %2 logical").arg(physical).arg(logical));
+    add(QStringLiteral("CPU Cores"), logical == 0 ? QString() : physical ? QStringLiteral("%1 physical / %2 logical").arg(physical).arg(logical) : QStringLiteral("%1 logical").arg(logical));
 
     // 7. CPU Frequencies
     QString curFreq = readFirstLine(QStringLiteral("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"));
@@ -102,7 +104,7 @@ SysInfoSnapshot collectSystemInfo() {
     } else if (!mhz.isEmpty()) {
         freqStr = QStringLiteral("%1 MHz").arg(qRound(mhz.toDouble()));
     } else {
-        freqStr = QStringLiteral("Not reported by hardware/hypervisor");
+        freqStr = QStringLiteral("Unavailable");
     }
     add(QStringLiteral("CPU Frequency"), freqStr);
 
@@ -133,7 +135,7 @@ SysInfoSnapshot collectSystemInfo() {
             if (drvLink.exists()) { gpuDesc = drvLink.canonicalFilePath().section('/', -1); break; }
         }
     }
-    add(QStringLiteral("Graphics (GPU)"), gpuDesc.isEmpty() ? QStringLiteral("Framebuffer / Software 2D") : gpuDesc);
+    add(QStringLiteral("Graphics (GPU)"), gpuDesc.isEmpty() ? QStringLiteral("Unavailable") : gpuDesc);
 
     // 9. Installed & Usable RAM
     const QString meminfo = readFileAll(QStringLiteral("/proc/meminfo"));
@@ -148,7 +150,7 @@ SysInfoSnapshot collectSystemInfo() {
     QString ramStr = QStringLiteral("%1 usable (%2 available)").arg(formatBytes(memTotalKb * 1024), formatBytes(memAvailKb * 1024));
     if (!dmiMem.trimmed().isEmpty())
         ramStr = QStringLiteral("%1 installed · %2").arg(dmiMem.trimmed(), ramStr);
-    add(QStringLiteral("Memory (RAM)"), ramStr);
+    add(QStringLiteral("Memory (RAM)"), memTotalKb ? ramStr : QString());
 
     // 10. Swap & ZRAM
     QString zramInfo;
@@ -164,7 +166,7 @@ SysInfoSnapshot collectSystemInfo() {
         ? QStringLiteral("%1 total (%2 used)").arg(formatBytes(swapTotalKb * 1024), formatBytes((swapTotalKb - swapFreeKb) * 1024))
         : QStringLiteral("None active");
     if (!zramInfo.isEmpty()) swapStr += QStringLiteral(" · ") + zramInfo;
-    add(QStringLiteral("Swap & ZRAM"), swapStr);
+    add(QStringLiteral("Swap & ZRAM"), meminfo.isEmpty() ? QString() : swapStr);
 
     // 11. Storage devices
     QStringList disks;
@@ -178,7 +180,7 @@ SysInfoSnapshot collectSystemInfo() {
         disks.append(QStringLiteral("/dev/%1 (%2%3)").arg(dev, formatBytes(sectors * 512ULL),
                      mdl.isEmpty() ? QString() : QStringLiteral(" · ") + mdl));
     }
-    add(QStringLiteral("Storage Devices"), disks.isEmpty() ? QStringLiteral("No block storage detected") : disks.join(QStringLiteral(", ")));
+    add(QStringLiteral("Storage Devices"), disks.isEmpty() ? QStringLiteral("Unavailable") : disks.join(QStringLiteral(", ")));
 
     // 12. Motherboard & System Manufacturer
     QString sysVendor = readFirstLine(QStringLiteral("/sys/class/dmi/id/sys_vendor"));
@@ -188,7 +190,7 @@ SysInfoSnapshot collectSystemInfo() {
     QString hwStr = QStringList{sysVendor, prodName}.join(' ').trimmed();
     QString mbStr = QStringList{boardVendor, boardName}.join(' ').trimmed();
     if (!mbStr.isEmpty() && mbStr != hwStr) hwStr += hwStr.isEmpty() ? mbStr : QStringLiteral(" / ") + mbStr;
-    add(QStringLiteral("System & Motherboard"), hwStr.isEmpty() ? QStringLiteral("Not reported by DMI") : hwStr);
+    add(QStringLiteral("System & Motherboard"), hwStr.isEmpty() ? QStringLiteral("Unavailable") : hwStr);
 
     // 13. BIOS / UEFI Firmware
     const bool isUefi = QDir(QStringLiteral("/sys/firmware/efi")).exists();
@@ -201,13 +203,22 @@ SysInfoSnapshot collectSystemInfo() {
     add(QStringLiteral("Firmware"), fwStr);
 
     // 14 & 15. Desktop, Display Server & Resolution
-    add(QStringLiteral("Desktop & Display"), QStringLiteral("Velqi Desktop 0.2.0 · Openbox · X11 (Xorg)"));
-    if (QScreen *scr = QApplication::primaryScreen()) {
-        add(QStringLiteral("Screen Resolution"), QStringLiteral("%1 × %2 @ %3 Hz")
-                .arg(scr->size().width()).arg(scr->size().height()).arg(qRound(scr->refreshRate())));
-    } else {
-        add(QStringLiteral("Screen Resolution"), QStringLiteral("Unavailable"));
+    add(QStringLiteral("Desktop & Display"), QStringLiteral("Velqi Desktop 0.2.1 · Openbox · X11 (Xorg)"));
+    QString resolution, rate;
+    if (auto *screen = QGuiApplication::primaryScreen()) {
+        bool selected = false;
+        const auto outputs = runCmd("xrandr", {"--query"});
+        for (const auto &line : outputs.split('\n')) {
+            if (!line.startsWith(' ')) selected = line.startsWith(screen->name() + " connected");
+            if (!selected || !line.contains('*')) continue;
+            resolution = line.simplified().section(' ',0,0);
+            const auto match = QRegularExpression(R"((\d+(?:\.\d+)?)\*)").match(line);
+            if (match.captured(1).toDouble() > 0) rate = match.captured(1) + " Hz";
+            break;
+        }
     }
+    add("Screen Resolution", resolution);
+    add("Refresh Rate", rate);
 
     // 16. Uptime
     double upSec = readFirstLine(QStringLiteral("/proc/uptime")).section(' ', 0, 0).toDouble();
@@ -224,12 +235,13 @@ SysInfoSnapshot collectSystemInfo() {
     // 17 & 18. Active Slot & Installation Type
     QString activeSlot = readFirstLine(QStringLiteral("/boot/active_slot"));
     if (activeSlot.isEmpty()) activeSlot = readFirstLine(QStringLiteral("/initrd/mnt/dev_save/boot/active_slot"));
-    const bool hasSave = QDir(QStringLiteral("/initrd/pup_rw")).exists() && QFile::exists(QStringLiteral("/etc/rc.d/PUPSTATE"));
-    QString installType = QStringLiteral("Live Session (RAM)");
-    if (!activeSlot.isEmpty()) installType = QStringLiteral("Persistent A/B Disk Installation");
-    else if (hasSave && readFileAll(QStringLiteral("/etc/rc.d/PUPSTATE")).contains(QLatin1String("PUPSAVE='")))
-        installType = QStringLiteral("Persistent Savefolder");
-    add(QStringLiteral("Active System Slot"), activeSlot.isEmpty() ? QStringLiteral("Live / Non-slot boot") : activeSlot.toUpper());
+    const auto cmdline = readFirstLine("/proc/cmdline").split(' ');
+    for (const auto &arg : cmdline)
+        if (arg == "psubdir=/slot_a" || arg == "psubdir=/slot_b") activeSlot = arg.section('/', -1);
+    QString installType;
+    if (cmdline.contains("pmedia=cd")) installType = "Live session";
+    else if (!activeSlot.isEmpty()) installType = "A/B disk installation";
+    add(QStringLiteral("Active System Slot"), activeSlot.isEmpty() ? QStringLiteral("Unavailable") : activeSlot.toUpper());
     add(QStringLiteral("Installation Type"), installType);
 
     // 19. Base Distribution
@@ -244,7 +256,7 @@ SysInfoSnapshot collectSystemInfo() {
     add(QStringLiteral("Base Distribution"), baseDistro);
 
     // 20. Virtualization Environment
-    QString virt = QStringLiteral("Physical Hardware (None detected)");
+    QString virt = QStringLiteral("Unavailable");
     const QString hvCombined = (sysVendor + ' ' + prodName + ' ' + biosVendor + ' ' + model).toLower();
     if (hvCombined.contains(QLatin1String("qemu")) || hvCombined.contains(QLatin1String("bochs")))
         virt = QStringLiteral("QEMU Virtual Machine");
@@ -270,9 +282,9 @@ QWidget *SettingsWindow::buildAboutPage() {
     QWidget *page = makeScrollPage(m_stack, &lay);
 
     // Brand Header
-    auto *hdrCard = new Velqi::Surface(Velqi::Surface::High, 12, page);
+    auto *hdrCard = new QWidget(page);
     auto *hlay = new QHBoxLayout(hdrCard);
-    hlay->setContentsMargins(18, 16, 18, 16);
+    hlay->setContentsMargins(0, 4, 0, 8);
     hlay->setSpacing(16);
 
     auto *logo = new QLabel(hdrCard);
@@ -283,9 +295,9 @@ QWidget *SettingsWindow::buildAboutPage() {
 
     auto *titleCol = new QVBoxLayout();
     titleCol->setSpacing(2);
-    auto *nameLbl = new QLabel(QStringLiteral("Velqi OS 0.2.0"), hdrCard);
+    auto *nameLbl = new QLabel(QStringLiteral("Velqi OS 0.2.1"), hdrCard);
     nameLbl->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::HeadlineMedium));
-    auto *subLbl = new QLabel(QStringLiteral("Lightweight native Linux desktop built on Debian Bookworm & Woof-CE"), hdrCard);
+    auto *subLbl = new QLabel(QStringLiteral("Debian Bookworm · Woof-CE"), hdrCard);
     subLbl->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::LabelMedium));
     subLbl->setWordWrap(true);
     titleCol->addWidget(nameLbl);
@@ -312,49 +324,46 @@ QWidget *SettingsWindow::buildAboutPage() {
         });
     });
 
-    lay->addSpacing(6);
-    lay->addWidget(new Velqi::SectionHeader(QStringLiteral("System specifications"), page));
-
-    auto *specCard = new Velqi::Surface(Velqi::Surface::Default, 10, page);
-    auto *specLay = new QVBoxLayout(specCard);
-    specLay->setContentsMargins(16, 10, 16, 10);
-    specLay->setSpacing(0);
-
-    for (int i = 0; i < snap->items.size(); ++i) {
-        auto *row = new QWidget(specCard);
-        auto *rl = new QHBoxLayout(row);
-        rl->setContentsMargins(0, 7, 0, 7);
-        rl->setSpacing(12);
-        auto *kLbl = new QLabel(snap->items[i].first, row);
-        kLbl->setFixedWidth(185);
-        kLbl->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::LabelLarge));
-        auto *vLbl = new QLabel(snap->items[i].second, row);
-        vLbl->setWordWrap(true);
-        vLbl->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        vLbl->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::BodyMedium));
-        rl->addWidget(kLbl, 0, Qt::AlignTop);
-        rl->addWidget(vLbl, 1, Qt::AlignTop);
-        specLay->addWidget(row);
-
-        QFrame *sep = nullptr;
-        if (i + 1 < snap->items.size()) {
-            sep = new QFrame(specCard);
-            sep->setFixedHeight(1);
-            specLay->addWidget(sep);
+    QMap<QString, QString> values;
+    for (const auto &item : snap->items) values.insert(item.first, item.second);
+    nameLbl->setText("Velqi OS " + values["Velqi OS Version"].section(' ', 0, 0));
+    auto section = [&](QVBoxLayout *target, const QString &heading, const QStringList &keys) {
+        target->addWidget(new Velqi::SectionHeader(heading, page));
+        auto *grid = new QGridLayout;
+        grid->setColumnStretch(1, 1);
+        grid->setHorizontalSpacing(18);
+        grid->setVerticalSpacing(5);
+        int row = 0;
+        for (const auto &key : keys) {
+            auto *label = new QLabel(key);
+            label->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::LabelMedium));
+            label->setMinimumWidth(144);
+            auto *value = new QLabel;
+            value->setTextFormat(Qt::PlainText);
+            value->setText(values.value(key, "Unavailable"));
+            value->setWordWrap(true);
+            value->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            grid->addWidget(label, row, 0, Qt::AlignTop);
+            grid->addWidget(value, row++, 1);
         }
-        auto paintRow = [kLbl, vLbl, sep, nameLbl, subLbl]() {
-            const auto &p = Velqi::Theme::instance().palette();
-            kLbl->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(p.onSurfaceVariant.name()));
-            vLbl->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(p.onSurface.name()));
-            if (sep) sep->setStyleSheet(QStringLiteral("background: %1;").arg(p.outlineVariant.name()));
-            nameLbl->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(p.onSurface.name()));
-            subLbl->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(p.onSurfaceVariant.name()));
-        };
-        connect(&Velqi::Theme::instance(), &Velqi::Theme::changed, row, paintRow);
-        paintRow();
-    }
-    lay->addWidget(specCard);
-
+        target->addLayout(grid);
+    };
+    section(lay, "Hardware", {"Processor", "Graphics (GPU)", "Screen Resolution", "Refresh Rate"});
+    section(lay, "Memory", {"Memory (RAM)", "Swap & ZRAM"});
+    section(lay, "Storage", {"Storage Devices"});
+    section(lay, "Software", {"Base Distribution", "Desktop & Display"});
+    section(lay, "System", {"CPU Architecture", "Installation Type", "System Uptime"});
+    auto *toggle = new QCheckBox("Show advanced information", page);
+    auto *details = new QWidget(page);
+    auto *advanced = new QVBoxLayout(details);
+    advanced->setContentsMargins(0,0,0,0);
+    section(advanced, "Advanced", {"Build", "Linux Kernel", "CPU Cores", "CPU Frequency",
+                                    "System & Motherboard", "Firmware", "Virtualization", "Active System Slot"});
+    details->hide();
+    connect(toggle, &QCheckBox::toggled, details, &QWidget::setVisible);
+    lay->addWidget(toggle);
+    lay->addWidget(details);
+    lay->addStretch();
     return page;
 }
 

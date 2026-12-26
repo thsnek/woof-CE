@@ -1,5 +1,5 @@
 #!/bin/sh
-# velqi-install-backend — Real disk partitioning, A/B OS deployment & BIOS+UEFI GRUB2 installer for Velqi OS 0.2.0
+# velqi-install-backend — Real disk partitioning, A/B OS deployment & BIOS+UEFI GRUB2 installer for Velqi OS 0.2.1
 set -eu
 
 progress() {
@@ -70,7 +70,13 @@ set menu_color_highlight=black/light-gray
 if loadfont /boot/grub/fonts/unicode.pf2 ; then
   set gfxmode=auto
   set gfxpayload=keep
-  insmod all_video
+  # Keep firmware and framebuffer geometry in sync on EFI.
+  if [ "\$grub_platform" = "efi" ]; then
+    insmod efi_gop
+    set gfxmode=1280x800,auto
+  else
+    insmod all_video
+  fi
   insmod gfxterm
   insmod png
   terminal_output gfxterm
@@ -158,10 +164,19 @@ cmd_install() {
     [ -n "$SOURCE_DIR" ] && [ -f "$SOURCE_DIR/vmlinuz" ] && [ -f "$SOURCE_DIR/initrd.gz" ] || \
         die "Live Velqi OS image files (vmlinuz, initrd.gz) not found. Specify --source <dir>."
 
+    for prefix in puppy zdrv; do
+        found=0
+        for image in "$SOURCE_DIR"/"${prefix}"_*.sfs; do
+            [ ! -s "$image" ] || found=1
+        done
+        [ "$found" -eq 1 ] || die "Missing ${prefix} system image on live media."
+    done
+
     progress 5 "Checking target storage and live source ($SOURCE_DIR)..."
 
     if [ "$MODE" = "guided" ]; then
         [ -n "$DISK" ] && [ -b "$DISK" ] || die "Target disk $DISK does not exist."
+        [ "$(blockdev --getsize64 "$DISK")" -ge 3221225472 ] || die "Guided installation requires a disk of at least 3 GiB."
         for mp in $(awk -v d="$DISK" '$1 ~ "^"d {print $2}' /proc/mounts 2>/dev/null || true); do
             umount "$mp" 2>/dev/null || true
         done
@@ -171,8 +186,8 @@ cmd_install() {
         parted -s "$DISK" set 1 bios_grub on
         parted -s "$DISK" mkpart ESP fat32 3MiB 131MiB
         parted -s "$DISK" set 2 esp on
-        parted -s "$DISK" mkpart primary ext4 131MiB 1667MiB
-        parted -s "$DISK" mkpart primary ext4 1667MiB 100%
+        parted -s "$DISK" mkpart primary ext4 131MiB 2691MiB
+        parted -s "$DISK" mkpart primary ext4 2691MiB 100%
 
         partprobe "$DISK" 2>/dev/null || blockdev --rereadpt "$DISK" 2>/dev/null || true
         sleep 1
@@ -231,7 +246,7 @@ cmd_install() {
     progress 62 "Populating redundant rollback image in Slot B..."
     cp -a "$MNT_SYS/slot_a/." "$MNT_SYS/slot_b/"
 
-    VER="$(cat /etc/velqi/version 2>/dev/null || echo 0.2.0)"
+    VER="$(cat /etc/velqi/version 2>/dev/null || echo 0.2.1)"
     ARCH="$(uname -m)"
     echo "slot_a" > "$MNT_SYS/boot/active_slot"
     echo "slot_b" > "$MNT_SYS/boot/rollback_slot"

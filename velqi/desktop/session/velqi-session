@@ -1,5 +1,11 @@
 #!/bin/sh
-# Velqi OS 0.2.0 Desktop Session Manager
+# Velqi OS 0.2.1 Desktop Session Manager
+
+export PATH="$PATH:/usr/games"
+unset VELQI_LIVE
+case " $(cat /proc/cmdline) " in
+    *" pmedia=cd "*) export VELQI_LIVE=1 ;;
+esac
 
 # Compatibility migration from earlier configuration path
 if [ -d "$HOME/.config/orbitos" ] && [ ! -d "$HOME/.config/velqi" ]; then
@@ -33,7 +39,13 @@ if [ -f "$HOME/.config/velqi/display.conf" ] && command -v xrandr >/dev/null 2>&
     DISP_MODE="$(awk -F= '/^mode=/{print $2; exit}' "$HOME/.config/velqi/display.conf")"
     DISP_ROT="$(awk -F= '/^rotation=/{print $2; exit}' "$HOME/.config/velqi/display.conf")"
     if [ -n "$DISP_OUT" ] && [ -n "$DISP_MODE" ]; then
-        xrandr --output "$DISP_OUT" --mode "$DISP_MODE" --rotate "${DISP_ROT:-normal}" 2>/dev/null || true
+        DISP_RATE="$(awk -F= '/^rate=/{print $2; exit}' "$HOME/.config/velqi/display.conf")"
+        set --
+        case "$DISP_RATE" in
+            ''|*[!0-9.]*) ;;
+            *) set -- --rate "$DISP_RATE" ;;
+        esac
+        xrandr --output "$DISP_OUT" --mode "$DISP_MODE" "$@" --rotate "${DISP_ROT:-normal}" 2>/dev/null || true
     fi
 fi
 
@@ -72,11 +84,12 @@ if [ -f "$SESSION_CONF" ] && grep -qi '^require_login=true' "$SESSION_CONF"; the
 fi
 
 # Start single-process Velqi Shell
+export VELQI_SESSION_PID=$$
 /usr/bin/velqi-shell &
 SHELL_PID=$!
 
 # Launch First-Time Setup Wizard once on newly installed systems
-if [ -f /var/lib/velqi/needs-setup ] && [ ! -f /var/lib/velqi/setup-complete ] && [ ! -f "$HOME/.config/velqi/setup-done" ]; then
+if [ -z "${VELQI_LIVE:-}" ] && [ -f /var/lib/velqi/needs-setup ] && [ ! -f /var/lib/velqi/setup-complete ] && [ ! -f "$HOME/.config/velqi/setup-done" ]; then
     if command -v velqi-setup >/dev/null 2>&1; then
         (sleep 0.5 && velqi-setup) &
     fi

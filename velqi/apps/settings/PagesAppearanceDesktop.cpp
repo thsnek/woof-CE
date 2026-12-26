@@ -516,7 +516,7 @@ QWidget *SettingsWindow::buildDisplayPage() {
         const QStringList lines = raw.split('\n');
         QRegularExpression outRx(QStringLiteral("^(\\S+)\\s+(connected|disconnected)\\s*(.*)$"));
         QRegularExpression modeRx(QStringLiteral("^\\s+(\\d+x\\d+)\\s+(.+)$"));
-        QRegularExpression rateRx(QStringLiteral("(\\d+\\.\\d+)"));
+        QRegularExpression rateRx(QStringLiteral("(\\d+(?:\\.\\d+)?)(\\*?)"));
         for (const QString &ln : lines) {
             auto om = outRx.match(ln);
             if (om.hasMatch()) {
@@ -537,7 +537,13 @@ QWidget *SettingsWindow::buildDisplayPage() {
                 if (mm.captured(2).contains('*')) cur.currentMode = m;
                 auto rit = rateRx.globalMatch(mm.captured(2));
                 while (rit.hasNext()) {
-                    const QString r = rit.next().captured(1) + QStringLiteral(" Hz");
+                    const auto match = rit.next();
+                    if (match.captured(1).toDouble() <= 0) continue;
+                    const QString r = match.captured(1) + QStringLiteral(" Hz");
+                    if (!match.captured(2).isEmpty()) {
+                        cur.ratesByMode[m].removeAll(r);
+                        cur.ratesByMode[m].prepend(r);
+                    }
                     if (!cur.ratesByMode[m].contains(r)) cur.ratesByMode[m].append(r);
                 }
             }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Launch Velqi OS 0.2.0 ISO or persistent QCOW2 in QEMU (x86_64 or x86, Legacy BIOS or UEFI OVMF)
+# Launch Velqi OS 0.2.1 ISO or persistent QCOW2 in QEMU (x86_64 or x86, Legacy BIOS or UEFI OVMF)
 set -euo pipefail
 
 ARCH="x86_64"

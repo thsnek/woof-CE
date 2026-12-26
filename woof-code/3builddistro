@@ -993,7 +993,12 @@ fi
 (
 	cd rootfs-complete
 	[ -n "$GITHUB_ACTIONS" ] && set -x
-	echo "$EXTRA_COMMANDS" | while read i ; do eval $i ; done
+	if [ "$DISTRO_FILE_PREFIX" = velqi ]; then
+		# Velqi uses multi-line loops and a here-document for APT sources.
+		eval "$EXTRA_COMMANDS"
+	else
+		echo "$EXTRA_COMMANDS" | while read i ; do eval $i ; done
+	fi
 )
 
 rm -rf rootfs-complete/tmp/* #121123 some above chroot operations may have left something behind in here.

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Build persistent Velqi OS 0.2.0 QCOW2 disk image with Hybrid BIOS + UEFI GPT,
+# Build persistent Velqi OS 0.2.1 QCOW2 disk image with Hybrid BIOS + UEFI GPT,
 # modern graphical GRUB2 boot menu, A/B immutable OS slots, and separate persistent VELQI_DATA.
 #
 # Partition Layout (Hybrid GPT):
 #   p1 (2 MiB, bios_grub):              BIOS Boot Partition for Legacy GRUB2
 #   p2 (128 MiB, FAT32, VELQI_ESP):     UEFI System Partition (EFI/BOOT/BOOTX64.EFI + BOOTIA32.EFI)
-#   p3 (1536 MiB, ext4, VELQI_SYS):     /boot/grub/grub.cfg, /slot_a, /slot_b, /SAVESPEC
+#   p3 (2560 MiB, ext4, VELQI_SYS):     /boot/grub/grub.cfg, /slot_a, /slot_b, /SAVESPEC
 #   p4 (rest, ext4, VELQI_DATA):        /velqisave (persistent user data) + /velqi-updates
 set -euo pipefail
 
@@ -62,7 +62,7 @@ echo "[make-qcow2] Creating ${DISK_GB} GiB sparse hybrid BIOS+UEFI GPT disk (${A
 truncate -s "${DISK_GB}G" "$RAW_IMG"
 
 P4_END_MB=$((DISK_GB * 1024 - 1))
-P4_SIZE_MB=$((P4_END_MB - 1667))
+P4_SIZE_MB=$((P4_END_MB - 2691))
 
 parted --script "$RAW_IMG" \
     mklabel gpt \
@@ -70,8 +70,8 @@ parted --script "$RAW_IMG" \
     set 1 bios_grub on \
     mkpart ESP fat32 3MiB 131MiB \
     set 2 esp on \
-    mkpart primary ext4 131MiB 1667MiB \
-    mkpart primary ext4 1667MiB "${P4_END_MB}MiB"
+    mkpart primary ext4 131MiB 2691MiB \
+    mkpart primary ext4 2691MiB "${P4_END_MB}MiB"
 
 LOOP="$(losetup -Pf --show "$RAW_IMG")"
 partprobe "$LOOP" 2>/dev/null || partx -u "$LOOP" 2>/dev/null || true
@@ -92,8 +92,8 @@ P4="${LOOP}p4"
 LOOP_P2=""; LOOP_P3=""; LOOP_P4=""
 if [ ! -b "$P2" ] || [ ! -b "$P3" ] || [ ! -b "$P4" ]; then
     LOOP_P2="$(losetup -f --show -o $((3 * 1024 * 1024)) --sizelimit $((128 * 1024 * 1024)) "$RAW_IMG")"
-    LOOP_P3="$(losetup -f --show -o $((131 * 1024 * 1024)) --sizelimit $((1536 * 1024 * 1024)) "$RAW_IMG")"
-    LOOP_P4="$(losetup -f --show -o $((1667 * 1024 * 1024)) --sizelimit $((P4_SIZE_MB * 1024 * 1024)) "$RAW_IMG")"
+    LOOP_P3="$(losetup -f --show -o $((131 * 1024 * 1024)) --sizelimit $((2560 * 1024 * 1024)) "$RAW_IMG")"
+    LOOP_P4="$(losetup -f --show -o $((2691 * 1024 * 1024)) --sizelimit $((P4_SIZE_MB * 1024 * 1024)) "$RAW_IMG")"
     P2="$LOOP_P2"; P3="$LOOP_P3"; P4="$LOOP_P4"
 fi
 
@@ -151,6 +151,8 @@ mkdir -p \
     "$MNT_DATA/velqisave/var/lib/velqi" \
     "$MNT_DATA/velqi-updates"
 
+touch "$MNT_DATA/velqisave/var/lib/velqi/needs-setup"
+
 # Copy Velqi GRUB2 graphical splash & font
 [ -f /usr/share/grub/unicode.pf2 ] && cp -f /usr/share/grub/unicode.pf2 "$MNT_SYS/boot/grub/fonts/" || true
 if [ -f "${REPO_ROOT}/velqi/assets/boot/velqi-splash.png" ]; then
@@ -166,7 +168,13 @@ set menu_color_highlight=black/light-gray
 if loadfont /boot/grub/fonts/unicode.pf2 ; then
   set gfxmode=auto
   set gfxpayload=keep
-  insmod all_video
+  # Keep firmware and framebuffer geometry in sync on EFI.
+  if [ "\$grub_platform" = "efi" ]; then
+    insmod efi_gop
+    set gfxmode=1280x800,auto
+  else
+    insmod all_video
+  fi
   insmod gfxterm
   insmod png
   terminal_output gfxterm
@@ -222,12 +230,12 @@ configfile ($root)/boot/grub/grub.cfg
 EOF
 if [ -d /usr/lib/grub/x86_64-efi ]; then
     grub-mkstandalone --format=x86_64-efi --output="$MNT_ESP/EFI/BOOT/BOOTX64.EFI" \
-        --modules="part_gpt part_msdos ext2 fat iso9660 search search_label configfile normal boot linux gfxterm gfxterm_background png all_video font" \
+        --modules="part_gpt part_msdos ext2 fat iso9660 search search_label configfile normal boot linux gfxterm gfxterm_background png efi_gop font" \
         "boot/grub/grub.cfg=$MNT_ESP/boot/grub/grub.cfg" >/dev/null
 fi
 if [ -d /usr/lib/grub/i386-efi ]; then
     grub-mkstandalone --format=i386-efi --output="$MNT_ESP/EFI/BOOT/BOOTIA32.EFI" \
-        --modules="part_gpt part_msdos ext2 fat iso9660 search search_label configfile normal boot linux gfxterm gfxterm_background png all_video font" \
+        --modules="part_gpt part_msdos ext2 fat iso9660 search search_label configfile normal boot linux gfxterm gfxterm_background png efi_gop font" \
         "boot/grub/grub.cfg=$MNT_ESP/boot/grub/grub.cfg" >/dev/null
 fi
 

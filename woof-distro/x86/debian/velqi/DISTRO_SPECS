@@ -1,6 +1,6 @@
 # Velqi OS Distribution Specification (Woof-CE — 32-bit x86 / i686 Legacy & VM Edition)
 DISTRO_NAME='Velqi OS'
-DISTRO_VERSION=0.2.0
+DISTRO_VERSION=0.2.1
 DISTRO_BINARY_COMPAT='debian'
 DISTRO_FILE_PREFIX='velqi'
 DISTRO_COMPAT_VERSION='bookworm'

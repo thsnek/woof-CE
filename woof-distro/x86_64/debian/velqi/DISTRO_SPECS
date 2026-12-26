@@ -1,6 +1,6 @@
 # Velqi OS Distribution Specification (Woof-CE — 64-bit x86_64 / AMD64 Primary Modern PC Edition)
 DISTRO_NAME='Velqi OS'
-DISTRO_VERSION=0.2.0
+DISTRO_VERSION=0.2.1
 DISTRO_BINARY_COMPAT='debian'
 DISTRO_FILE_PREFIX='velqi'
 DISTRO_COMPAT_VERSION='bookworm'
