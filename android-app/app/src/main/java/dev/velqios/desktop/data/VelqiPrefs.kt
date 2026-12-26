@@ -233,20 +233,19 @@ class VelqiPrefs(private val context: Context) {
     }
 
     /**
-     * Computes target X11 desktop dimensions from the non-IME Android viewport size + scale preference.
-     * Targets comfortable phone home-screen proportions (~480-540 logical px wide on portrait phones,
-     * ~1020-1180 logical px wide in landscape) while preserving exact aspect ratio (zero black bars).
+     * Computes target X11 desktop dimensions from the non-IME Android viewport
+     * size + scale preference, using the pre-regression divisor tiers so the
+     * desktop keeps its original proportions (e.g. 1080x2400 @ 2.625 density
+     * -> ~582x1296). The IME never feeds into this: keyboard open/close only
+     * pans the canvas, it never resizes or rescales the desktop.
      */
     fun computeDesktopDimensions(viewportW: Int, viewportH: Int, density: Float): Pair<Int, Int> {
         if (viewportW <= 0 || viewportH <= 0) return 1280 to 800
         val snap = snapshot()
-        val baseDivisor = (density * 0.78f).coerceIn(1.0f, 2.35f)
-        val divisor = if (snap.autoScale) {
-            baseDivisor
-        } else {
-            (baseDivisor * (snap.manualScalePercent / 100f)).coerceIn(0.85f, 3.2f)
-        }
-        return scaledViewport(viewportW, viewportH, divisor)
+        return scaledViewport(
+            viewportW, viewportH,
+            desktopDivisor(density, snap.autoScale, snap.manualScalePercent)
+        )
     }
 
     companion object {
@@ -276,6 +275,22 @@ class VelqiPrefs(private val context: Context) {
         private const val KEY_STORAGE_URI = "storage_tree_uri"
         private const val KEY_MANIFEST_URL = "custom_manifest_url"
     }
+}
+
+/** Pre-regression scaling tiers; do not shrink the desktop to fit the IME. */
+internal fun desktopDivisor(density: Float, autoScale: Boolean, manualScalePercent: Int): Float {
+    val divisor = if (autoScale) {
+        when {
+            density >= 3.0f -> 2.15f
+            density >= 2.25f -> 1.85f
+            density >= 1.75f -> 1.45f
+            else -> 1.0f
+        }
+    } else {
+        // Higher scale % -> lower logical X11 pixel count -> larger UI elements
+        (manualScalePercent / 100f) * (density.coerceIn(1.0f, 3.5f) / 1.5f)
+    }
+    return divisor.coerceIn(0.65f, 3.2f)
 }
 
 internal fun scaledViewport(viewportW: Int, viewportH: Int, divisor: Float): Pair<Int, Int> {

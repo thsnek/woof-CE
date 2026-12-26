@@ -6,17 +6,16 @@ The standalone app and Debian ARM64 Termux desktop check the selected channel wh
 
 The clients try these HTTPS endpoints in order, replacing stable with beta or development as selected.
 
-1. https://updates.velqios.dev/v1/stable.json
-2. https://velqios.dev/v1/stable.json
-3. https://raw.githubusercontent.com/thsnek/velqios/velqi-updates/v1/stable.json
+1. https://velqios.dev/v1/stable.json
+2. https://raw.githubusercontent.com/thsnek/velqios/velqi-updates/v1/stable.json
 
-The first hostname needs a domain change. On the Render static site serving velqios.dev, add updates.velqios.dev as a custom domain. In Porkbun replace the parked updates CNAME pointing to pixie.porkbun.com. Leave the apex and mail records alone.
+updates.velqios.dev is not queried yet: it returned HTTP 403 on 2026-12-26 because the domain change below has not been done, and clients must not burn time on a dead endpoint. Add it as the first endpoint only after it serves the signed envelope over HTTPS. The hostname needs a domain change. On the Render static site serving velqios.dev, add updates.velqios.dev as a custom domain. In Porkbun replace the parked updates CNAME pointing to pixie.porkbun.com. Leave the apex and mail records alone.
 
 | Type | Host | Target | TTL |
 |---|---|---|---|
 | CNAME | updates | velqios.dev. | 300 |
 
-Verify domain ownership and certificate issuance in Render. Check all three JSON paths over HTTPS before treating the first endpoint as live. The fallback endpoints use the same public key. If Render requires a direct service target, use the specific onrender.com hostname displayed in that service's custom domain settings.
+Verify domain ownership and certificate issuance in Render. Check the JSON path over HTTPS before adding it to the client endpoint list. The fallback endpoints use the same public key. If Render requires a direct service target, use the specific onrender.com hostname displayed in that service's custom domain settings.
 
 ## Wire format
 

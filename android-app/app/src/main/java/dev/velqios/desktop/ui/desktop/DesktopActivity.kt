@@ -210,6 +210,9 @@ class DesktopActivity : ComponentActivity() {
         view.imeActive = true
         view.requestFocus()
         val imm = getSystemService(InputMethodManager::class.java) ?: return
+        // onCheckIsTextEditor() flips with imeActive; without restartInput the
+        // IME keeps the cached non-editor state and may not show at all.
+        imm.restartInput(view)
         imm.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
     }
 
@@ -218,6 +221,9 @@ class DesktopActivity : ComponentActivity() {
         view.imeActive = false
         val imm = getSystemService(InputMethodManager::class.java)
         imm?.hideSoftInputFromWindow(view.windowToken, 0)
+        // Re-query editor state so later taps on non-text controls cannot
+        // resurrect the keyboard from a stale input connection.
+        imm?.restartInput(view)
         view.clearFocus()
         view.translationY = 0f
     }

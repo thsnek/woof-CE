@@ -20,8 +20,6 @@ ota_fetch() (
         urls=(
             "https://velqios.dev/v1/${ota_channel}.json"
             "https://raw.githubusercontent.com/thsnek/velqios/velqi-updates/v1/${ota_channel}.json"
-            "https://github.com/thsnek/velqios/releases/latest/download/velqi-android-${ota_channel}.json"
-            "https://github.com/thsnek/velqios/releases/download/android-v0.2.2/velqi-android-${ota_channel}.json"
         )
     fi
 

@@ -28,14 +28,23 @@ android {
         }
     }
 
-    signingConfigs {
-        create("velqiRelease") {
-            val ksPath = System.getenv("VELQI_KEYSTORE_PATH")
-                ?: rootProject.file("velqi-signing.jks").absolutePath
-            storeFile = file(ksPath)
-            storePassword = System.getenv("VELQI_KEYSTORE_PASS") ?: "velqi-dev-store"
-            keyAlias = System.getenv("VELQI_KEY_ALIAS") ?: "velqi"
-            keyPassword = System.getenv("VELQI_KEY_PASS") ?: "velqi-dev-store"
+    // Signing is opt-in via environment only: no default keystore path and no
+    // default passwords. Without all three variables the release build stays
+    // unsigned (as in CI) and must be signed offline with the published
+    // VelqiOS Desktop Mobile key before it can update an installed build.
+    val velqiKeystorePath = System.getenv("VELQI_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+    val velqiKeystorePass = System.getenv("VELQI_KEYSTORE_PASS")?.takeIf { it.isNotBlank() }
+    val velqiKeyPass = System.getenv("VELQI_KEY_PASS")?.takeIf { it.isNotBlank() }
+    val velqiSigningReady = velqiKeystorePath != null && velqiKeystorePass != null &&
+        velqiKeyPass != null && file(velqiKeystorePath).exists()
+    if (velqiSigningReady) {
+        signingConfigs {
+            create("velqiRelease") {
+                storeFile = file(velqiKeystorePath!!)
+                storePassword = velqiKeystorePass!!
+                keyAlias = System.getenv("VELQI_KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "velqi"
+                keyPassword = velqiKeyPass!!
+            }
         }
     }
 
@@ -46,9 +55,7 @@ android {
         release {
             isMinifyEnabled = false
             isShrinkResources = false
-            val ksPath = System.getenv("VELQI_KEYSTORE_PATH")
-                ?: rootProject.file("velqi-signing.jks").absolutePath
-            if (file(ksPath).exists()) {
+            if (velqiSigningReady) {
                 signingConfig = signingConfigs.getByName("velqiRelease")
             }
             proguardFiles(

@@ -342,7 +342,7 @@ private:
             delete acc;
             proc->deleteLater();
             if (es == QProcess::CrashExit) {
-                m_headline->setText(QStringLiteral("Operation cancelled"));
+                m_headline->setText(QStringLiteral("Operation interrupted — retry, or run Verify & repair"));
                 refreshStatus();
                 return;
             }
