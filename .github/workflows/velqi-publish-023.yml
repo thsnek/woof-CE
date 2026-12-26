@@ -1,0 +1,30 @@
+name: Publish Velqi Android 0.2.3 runtime assets
+on:
+  push:
+    branches: [velqi-publish-023]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download runtime artifact from PR 12 CI run
+        uses: actions/download-artifact@v4
+        with:
+          name: velqi-desktop-android-0.2.3-arm64-runtime
+          run-id: 51964568859
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: assets
+      - name: Verify hashes
+        run: |
+          cd assets
+          sha256sum -c velqi-android-runtime-0.2.3-arm64.tar.gz.sha256
+          sha256sum -c velqi-desktop-android-0.2.3-arm64.tar.gz.sha256
+          test "$(sha256sum velqi-android-runtime-0.2.3-arm64.tar.gz | cut -d' ' -f1)" = "53ab5f1c90f14d9773df5f0d7778feaa6215c1ce03511dc42ac7ec361b302b4a"
+          test "$(sha256sum velqi-desktop-android-0.2.3-arm64.tar.gz | cut -d' ' -f1)" = "e03cb8876240c8b9946e31728b79f250c5d6ea21dc7eaedc76893e516ec48a5a"
+      - name: Create draft release with runtime assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create android-v0.2.3 --repo thsnek/velqios --target 806c758f3a4da3ce4d355ec3127719cb50006d29 --title "VelqiOS Desktop 0.2.3 for Android" --draft --notes "Early pre-alpha, ARM64 Android 10+ (API 29+), no root required. Build 204 updates build 203 in place with the same signing key. Fixes: desktop scaling restored, IME restart, OTA check/install/rollback/repair in Settings, responsive Settings sidebar. Standalone: install the 204 APK, runtime downloads in setup. Patch is updater-only; overlay is Termux. Not yet validated on a physical device." assets/velqi-android-runtime-0.2.3-arm64.tar.gz assets/velqi-android-runtime-0.2.3-arm64.tar.gz.sha256 assets/velqi-desktop-android-0.2.3-arm64.tar.gz assets/velqi-desktop-android-0.2.3-arm64.tar.gz.sha256
