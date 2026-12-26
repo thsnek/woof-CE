@@ -41,6 +41,7 @@ class DesktopInputHandler(
     private var twoFingerMoved = false
     private var twoFingerStartX = 0f
     private var twoFingerStartY = 0f
+    private var holdDrag = false
     private var scrollAccumY = 0f
     private var scrollAccumX = 0f
 
@@ -124,7 +125,8 @@ class DesktopInputHandler(
                 val (dx, dy) = mapToDesktop(view, event.x, event.y, desktopW, desktopH)
                 cursorX = dx.toFloat()
                 cursorY = dy.toFloat()
-                displayBridge.sendPointer(dx, dy, BTN_LEFT)
+                holdDrag = false
+                displayBridge.sendPointer(dx, dy, 0)
 
                 // Schedule long-press right-click
                 val lp = Runnable {
@@ -168,13 +170,22 @@ class DesktopInputHandler(
                     processTwoFingerScroll(dxPix, dyPix)
                 } else if (!twoFingerActive && !longPressTriggered) {
                     if (hypot((event.x - downX).toDouble(), (event.y - downY).toDouble()) > slopPx) {
+                        if (!movedBeyondSlop && event.eventTime-downTimeMs >= 200) {
+                            holdDrag = true
+                            displayBridge.sendPointer(cursorX.toInt(),cursorY.toInt(),BTN_LEFT)
+                        }
                         movedBeyondSlop = true
                         cancelLongPress()
                     }
                     val (dx, dy) = mapToDesktop(view, event.x, event.y, desktopW, desktopH)
                     cursorX = dx.toFloat()
                     cursorY = dy.toFloat()
-                    displayBridge.sendPointer(dx, dy, BTN_LEFT)
+                    if (holdDrag) displayBridge.sendPointer(dx, dy, BTN_LEFT)
+                    else if (movedBeyondSlop) {
+                        processTwoFingerScroll(event.x-lastX,event.y-lastY)
+                        lastX=event.x
+                        lastY=event.y
+                    }
                 }
             }
 
@@ -194,6 +205,8 @@ class DesktopInputHandler(
                     val (dx, dy) = mapToDesktop(view, event.x, event.y, desktopW, desktopH)
                     cursorX = dx.toFloat()
                     cursorY = dy.toFloat()
+                    if (!movedBeyondSlop && event.actionMasked==MotionEvent.ACTION_UP)
+                        displayBridge.sendPointer(dx,dy,BTN_LEFT)
                     displayBridge.sendPointer(dx, dy, 0)
                 }
                 twoFingerActive = false

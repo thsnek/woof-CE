@@ -19,7 +19,9 @@ data class ApkReleaseSpec(
     val version: String,
     val versionCode: Int,
     val filename: String,
-    val url: String
+    val url: String,
+    val sha256: String = "",
+    val sizeBytes: Long = 0
 )
 
 data class VelqiReleaseManifest(
@@ -58,6 +60,8 @@ data class VelqiReleaseManifest(
                     version = apkObj?.optString("version", root.optString("version", "0.2.1")) ?: "0.2.1",
                     versionCode = apkObj?.optInt("version_code", root.optInt("version_code", 201)) ?: 201,
                     filename = apkObj?.optString("filename", "velqi-desktop-0.2.1-arm64.apk") ?: "velqi-desktop-0.2.1-arm64.apk",
+                    sha256 = apkObj?.optString("sha256") ?: "",
+                    sizeBytes = apkObj?.optLong("size_bytes") ?: 0L,
                     url = apkObj?.optString("url", "") ?: ""
                 ),
                 builtAt = root.optString("built_at", ""),

@@ -471,73 +471,69 @@ private fun UpdatesSection(
 ) {
     val installer = remember { RuntimeInstaller(context) }
     val scope = rememberCoroutineScope()
-    var manifestUrl by remember { mutableStateOf(snap.customManifestUrl) }
-    var checkedManifest by remember { mutableStateOf<VelqiReleaseManifest?>(null) }
-    var statusMsg by remember { mutableStateOf("Installed APK ${BuildConfig.VERSION_NAME} · Runtime ${snap.runtimeVersion.ifBlank { "Not installed" }}") }
+    var channel by remember { mutableStateOf(installer.channel) }
+    var status by remember { mutableStateOf("") }
     var progress by remember { mutableStateOf<InstallProgress?>(null) }
-
-    SettingsCard("GitHub Releases updater") {
-        OutlinedTextField(
-            value = manifestUrl,
-            onValueChange = { manifestUrl = it; prefs.customManifestUrl = it; onChanged() },
-            label = { Text("Release manifest URL") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Text(statusMsg, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-
+    var busy by remember { mutableStateOf(false) }
+    var offer by remember { mutableStateOf<VelqiReleaseManifest?>(null) }
+    suspend fun refresh() {
+        busy = true
+        offer = null
+        status = "Checking signed releases…"
+        installer.fetchReleaseManifest().onSuccess {
+            offer = it
+            status = "APK "+it.apk.version+" · "+DeviceProbe.formatBytes(it.apk.sizeBytes)+"\nRuntime "+it.runtime.version+" · "+DeviceProbe.formatBytes(it.runtime.sizeBytes)+"\n"+it.releaseNotes
+        }.onFailure { status = "Check failed: "+it.message }
+        busy = false
+    }
+    androidx.compose.runtime.LaunchedEffect(channel) { refresh() }
+    SettingsCard("Software Updates") {
+        Text("Installed APK "+BuildConfig.VERSION_NAME+" · Runtime "+prefs.runtimeVersion.ifBlank { "Not installed" })
+        for (c in listOf("stable","beta","development")) {
+            OutlinedButton(enabled = !busy && c!=channel,onClick={ installer.channel=c; channel=c }) {
+                Text(if(c==channel) "✓ "+c else c)
+            }
+        }
+        val checked = installer.settings.getLong("checked-$channel",0)
+        Text("Last successful check · "+if(checked==0L) "Never" else java.util.Date(checked).toString())
+        Text(status)
         progress?.let { pr ->
-            LinearProgressIndicator(progress = { pr.fraction.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
-            Text("${pr.stage.label}: ${pr.detail}", style = MaterialTheme.typography.labelMedium)
+            LinearProgressIndicator(progress={ pr.fraction.coerceIn(0f,1f) },modifier=Modifier.fillMaxWidth())
+            Text(pr.detail+" "+if(pr.bytesPerSec>0) DeviceProbe.formatBytes(pr.bytesPerSec)+"/s" else "")
         }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = {
+        Button(enabled=!busy,onClick={ scope.launch { refresh() } }) { Text("Check again") }
+        offer?.let { m ->
+            if(m.apk.versionCode>BuildConfig.VERSION_CODE) OutlinedButton(enabled=!busy,onClick={
                 scope.launch {
-                    statusMsg = "Checking GitHub Releases..."
-                    installer.fetchReleaseManifest()
-                        .onSuccess { m ->
-                            checkedManifest = m
-                            statusMsg = "Latest release: v${m.version} (APK code ${m.apk.versionCode}, runtime ${DeviceProbe.formatBytes(m.runtime.sizeBytes)})\n${m.releaseNotes}"
-                        }
-                        .onFailure { statusMsg = "Update check failed: ${it.message}" }
+                    busy=true
+                    installer.downloadApk(m) { progress=it }.mapCatching { context.startActivity(it) }
+                        .onFailure { status="APK update failed: "+it.message }
+                    progress=null
+                    busy=false
                 }
-            }) { Text("Check Updates") }
-
-            OutlinedButton(onClick = {
+            }) { Text("Install APK with Android") }
+            if(dev.velqios.desktop.runtime.newerVersion(m.runtime.version,prefs.runtimeVersion)) OutlinedButton(enabled=!busy,onClick={
                 scope.launch {
+                    busy=true
                     SessionManager.stopSession()
-                    installer.installFromGitHub { progress = it }
-                        .onSuccess { statusMsg = "Runtime updated while preserving personal files."; onChanged() }
-                        .onFailure { statusMsg = "Runtime update failed: ${it.message}" }
+                    installer.installFromGitHub { progress=it }.onSuccess { status="Runtime installed. Restart desktop."; offer=null; onChanged() }
+                        .onFailure { status="Update failed: "+it.message }
+                    progress=null
+                    busy=false
                 }
-            }) { Text("Update Runtime") }
+            }) { Text("Stop desktop and update runtime") }
         }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            checkedManifest?.apk?.url?.takeIf { it.isNotBlank() }?.let { apkUrl ->
-                OutlinedButton(onClick = {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)))
-                }) { Text("Download APK") }
+        if(installer.hasRollbackSnapshot()) OutlinedButton(enabled=!busy,onClick={
+            scope.launch {
+                busy=true
+                SessionManager.stopSession()
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { installer.rollbackRuntime() }
+                    .onSuccess { status="Restored runtime. Restart desktop."; onChanged() }
+                    .onFailure { status="Recovery failed: "+it.message }
+                busy=false
             }
-            if (installer.hasRollbackSnapshot()) {
-                OutlinedButton(onClick = {
-                    SessionManager.stopSession()
-                    installer.rollbackRuntime()
-                        .onSuccess { statusMsg = "Rolled back to previous runtime snapshot." }
-                        .onFailure { statusMsg = "Rollback failed: ${it.message}" }
-                }) { Text("Rollback Snapshot") }
-            }
-            OutlinedButton(onClick = {
-                onPickLocalRuntime { uri ->
-                    scope.launch {
-                        SessionManager.stopSession()
-                        installer.installFromLocalUri(uri) { progress = it }
-                            .onSuccess { statusMsg = "Installed local runtime archive (personal files preserved)."; onChanged() }
-                    }
-                }
-            }) { Text("Apply Local .tar.gz") }
-        }
+        }) { Text("Restore previous runtime") }
+        Text(installer.settings.getString("history","").orEmpty())
     }
 }
 

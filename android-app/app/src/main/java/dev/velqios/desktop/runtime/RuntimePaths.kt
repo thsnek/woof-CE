@@ -46,6 +46,10 @@ class RuntimePaths(context: Context) {
     }
 
     fun isRuntimeInstalled(): Boolean {
+        synchronized(SessionManager) {
+            if (!SessionManager.updating.get() && !rootfsDir.exists() && rootfsBackupDir.isDirectory)
+                check(rootfsBackupDir.renameTo(rootfsDir))
+        }
         val shell = File(rootfsDir, "usr/bin/velqi-shell")
         val xvnc = File(rootfsDir, "usr/bin/Xtigervnc")
         val entry = File(rootfsDir, "usr/bin/velqi-apk-session")

@@ -146,7 +146,10 @@ object SessionManager {
         VelqiSessionService.start(appContext, desiredW, desiredH)
     }
 
-    internal fun startSessionInternal(width: Int, height: Int) {
+    internal fun busy() = running.get() || supervisorThread?.isAlive==true
+    internal val updating = AtomicBoolean(false)
+    @Synchronized internal fun startSessionInternal(width: Int, height: Int) {
+        if (updating.get()) return
         if (!running.compareAndSet(false, true)) {
             appendLog("Session already active; skipping duplicate X11 start")
             return
