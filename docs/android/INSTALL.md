@@ -1,6 +1,6 @@
 # Installing Velqi Desktop on Android (Termux + Termux:X11)
 
-Run **Velqi Desktop 0.2.1** natively on ARM64 Android phones, tablets, and external displays — **no root, no Magisk, no custom kernel, and no QEMU virtual machine**.
+Run **Velqi Desktop 0.2.2** natively on ARM64 Android phones, tablets, and external displays — **no root, no Magisk, no custom kernel, and no QEMU virtual machine**.
 
 ---
 
@@ -16,12 +16,15 @@ Run **Velqi Desktop 0.2.1** natively on ARM64 Android phones, tablets, and exter
 
 ---
 
-## Quick Single-Command Installation
+## Install from the release tag
 
 Open **Termux** and run:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/thsnek/woof-CE/velqi-android/android/install-velqi-android.sh | bash
+pkg install git
+git clone --depth 1 --branch android-v0.2.2 https://github.com/thsnek/velqios.git
+cd velqios
+bash android/install-velqi-android.sh --runtime proot
 ```
 
 ### Installation Options
@@ -36,7 +39,7 @@ curl -fsSL https://raw.githubusercontent.com/thsnek/woof-CE/velqi-android/androi
   ```
 - **Install from a downloaded local ARM64 bundle**:
   ```bash
-  bash android/install-velqi-android.sh --bundle ~/storage/downloads/velqi-desktop-android-0.2.1-arm64.tar.gz
+  bash android/install-velqi-android.sh --bundle ~/storage/downloads/velqi-desktop-android-0.2.2-arm64.tar.gz
   ```
 - **Repair or resume an interrupted installation**:
   ```bash

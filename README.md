@@ -101,7 +101,7 @@ Both architectures passed graphical installation, independent BIOS boot, restart
 | Edition | How it runs | Status |
 | :--- | :--- | :--- |
 | **Velqi OS** | Bootable Linux distribution for PCs and virtual machines | Pre-alpha |
-| **Velqi Desktop** | Native Android desktop through Termux:X11 | Planned |
+| **Velqi Desktop Mobile** | [Standalone ARM64 APK](docs/android/APK_INSTALL_AND_RECOVERY.md) or [Termux:X11](docs/android/INSTALL.md) | 0.2.2 early pre-alpha |
 | **Velqi Web** | The full OS in a browser through emulation | Planned |
 
 Only x86_64 and x86 images are available in 0.2.1.
