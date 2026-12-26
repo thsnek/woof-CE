@@ -229,13 +229,6 @@ class VelqiPrefs(private val context: Context) {
                     appendLine("profile=${snap.performanceProfile.key}")
                 }
             )
-            if (snap.setupCompleted) {
-                File(cfgDir, "setup-done").createNewFile()
-                File(paths.runDir, "apk-setup-done").apply {
-                    parentFile?.mkdirs()
-                    createNewFile()
-                }
-            }
         }
     }
 
@@ -246,22 +239,13 @@ class VelqiPrefs(private val context: Context) {
     fun computeDesktopDimensions(viewportW: Int, viewportH: Int, density: Float): Pair<Int, Int> {
         if (viewportW <= 0 || viewportH <= 0) return 1280 to 800
         val snap = snapshot()
-        val effectiveDivisor = if (snap.autoScale) {
-            // Keep crisp desktop readability on high-DPI phones (e.g. 1080x2400 @ 2.75x -> ~540x1200)
-            when {
-                density >= 3.0f -> 2.15f
-                density >= 2.25f -> 1.85f
-                density >= 1.75f -> 1.45f
-                else -> 1.0f
-            }
-        } else {
-            // Higher scale % -> lower logical X11 pixel count -> larger UI elements
-            (snap.manualScalePercent / 100f) * (density.coerceIn(1.0f, 3.5f) / 1.5f)
-        }.coerceIn(0.65f, 3.2f)
-
-        val rawW = (viewportW / effectiveDivisor).toInt().coerceIn(480, 2560) and 1.inv()
-        val rawH = (viewportH / effectiveDivisor).toInt().coerceIn(480, 2560) and 1.inv()
-        return rawW to rawH
+        // A single aspect-preserving scale avoids stretching the shelf on IME resize.
+        val divisor = if (snap.autoScale) (density / 2f).coerceIn(1f, 1.65f)
+            else (snap.manualScalePercent / 100f).coerceIn(.65f, 3.2f)
+        val factor = maxOf(1f / divisor, 640f / viewportW, 420f / viewportH)
+            .coerceAtMost(4096f / maxOf(viewportW, viewportH))
+        fun even(v: Int) = (v * factor).toInt().coerceIn(320, 4096) and 1.inv()
+        return even(viewportW) to even(viewportH)
     }
 
     companion object {

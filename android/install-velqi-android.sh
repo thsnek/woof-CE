@@ -3,19 +3,19 @@
 # Supports:
 #   --runtime proot   (Default: native Termux:X11 + PulseAudio + VirGL + prebuilt Debian ARM64 Velqi Desktop + Firefox ESR & Games)
 #   --runtime native  (Zero-PRoot: builds and runs Velqi Desktop directly in native Termux $PREFIX)
-#   --bundle <file>   (Install from a local velqi-desktop-android-0.2.1-arm64.tar.gz package)
+#   --bundle <file>   (Install from a local velqi-desktop-android-0.2.2-arm64.tar.gz package)
 #   --repair          (Verify and repair an existing or interrupted installation)
 #   --dry-run         (Run preflight hardware/environment checks without modifying packages)
 set -euo pipefail
 
-VELQI_VERSION="0.2.1"
+VELQI_VERSION="0.2.2"
 RUNTIME="proot"
 BUNDLE_PATH=""
 REPAIR_MODE=0
 DRY_RUN=0
 SKIP_GAMES=0
 REPO_URL="${VELQI_REPO_URL:-https://github.com/thsnek/woof-CE}"
-RELEASE_BASE="${VELQI_ANDROID_RELEASE_URL:-https://github.com/thsnek/woof-CE/releases/download/v${VELQI_VERSION}}"
+RELEASE_BASE="${VELQI_ANDROID_RELEASE_URL:-https://github.com/thsnek/velqios/releases/download/android-v${VELQI_VERSION}}"
 PROOT_NAME="debian"
 
 STATE_DIR="${VELQI_STATE_DIR:-${HOME}/.local/share/velqi}"
@@ -185,7 +185,7 @@ if [ "$RUNTIME" = "proot" ]; then
             apt-get install -y --no-install-recommends \
                 openbox libqt5core5a libqt5gui5 libqt5widgets5 libqt5svg5 libqt5network5 libqt5x11extras5 \
                 pulseaudio-utils x11-xserver-utils x11-utils xinput xclip dbus-x11 \
-                fonts-dejavu-core desktop-file-utils jq curl ca-certificates python3 \
+                fonts-dejavu-core librsvg2-common shared-mime-info adwaita-icon-theme x11-xkb-utils mesa-utils desktop-file-utils openssl jq curl ca-certificates python3 \
                 firefox-esr ${GAMES_PKGS}
             mkdir -p /etc/velqi
             echo 'termux-proot' > /etc/velqi/android-runtime
@@ -209,6 +209,7 @@ if [ "$RUNTIME" = "proot" ]; then
             [ "$EXP" = "$ACT" ] || fail "SHA-256 verification failed for downloaded ARM64 package!"
             echo "  [OK] SHA-256 verified."
             rm -f "${TMP_TAR}.sha256"
+        else fail "Download checksum required"
         fi
     fi
     proot-distro login "$PROOT_NAME" --bind "$TMP_TAR:/tmp/velqi-bundle.tar.gz" -- bash -euo pipefail -c "

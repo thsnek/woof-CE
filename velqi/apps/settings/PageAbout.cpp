@@ -1,4 +1,5 @@
 #include "SettingsWindow.h"
+#include <QSettings>
 #include "VelqiPlatform.h"
 
 #include <QApplication>
@@ -291,7 +292,7 @@ SysInfoSnapshot collectAndroidSystemInfo() {
     QString ver = readFirstLine(plat.prefixPath() + QStringLiteral("/share/velqi/version"));
     if (ver.isEmpty()) ver = readFirstLine(QStringLiteral("/etc/velqi/version"));
     if (ver.isEmpty()) ver = QStringLiteral("0.2.1");
-    add(QStringLiteral("Velqi Desktop Version"), QStringLiteral("%1 (Android / Termux:X11)").arg(ver));
+    add(QStringLiteral("Velqi Desktop Version"), ver + (plat.isStandaloneApk() ? " (Standalone APK)" : " (Termux)"));
 
     const QString andVer = plat.androidVersion();
     const QString devMdl = plat.androidDeviceModel();
@@ -328,6 +329,12 @@ SysInfoSnapshot collectAndroidSystemInfo() {
         if (ln.startsWith(QLatin1String("MemTotal:"))) memTotalKb = ln.simplified().section(' ', 1, 1).toULongLong();
         else if (ln.startsWith(QLatin1String("MemAvailable:"))) memAvailKb = ln.simplified().section(' ', 1, 1).toULongLong();
     }
+    QSettings host("/run/velqi/host.ini", QSettings::IniFormat);
+    if (plat.isStandaloneApk() && host.value("total").toLongLong() > 0) {
+        memTotalKb = host.value("total").toULongLong()/1024;
+        memAvailKb = host.value("available").toULongLong()/1024;
+    }
+    add(QStringLiteral("Power"), plat.androidBatterySummary());
     add(QStringLiteral("Android Host Memory"),
         memTotalKb ? QStringLiteral("%1 total · %2 available").arg(formatBytes(memTotalKb * 1024), formatBytes(memAvailKb * 1024))
                    : QStringLiteral("Restricted by Android"));
@@ -350,13 +357,18 @@ SysInfoSnapshot collectAndroidSystemInfo() {
             }
         }
     }
-    add(QStringLiteral("Velqi Session Memory"),
+    if (plat.isStandaloneApk() && host.value("count").toInt() > 0) {
+        add("Velqi Session Memory", QString("%1 PSS · %2 app UID processes · %3 unreadable")
+            .arg(formatBytes(host.value("pss").toULongLong())).arg(host.value("count").toInt()).arg(host.value("skipped").toInt()));
+    } else add(QStringLiteral("Desktop processes only (RSS)"),
         velqiProcs > 0 ? QStringLiteral("%1 resident across %2 desktop process(es)").arg(formatBytes(velqiRssKb * 1024)).arg(velqiProcs)
                        : QStringLiteral("Unavailable"));
 
     // Storage info (Velqi Home + Android Shared Storage)
     const QStorageInfo homeSt(QDir::homePath());
     QString stStr = QStringLiteral("Velqi Home: %1 free / %2").arg(formatBytes(homeSt.bytesAvailable()), formatBytes(homeSt.bytesTotal()));
+    if (plat.isStandaloneApk() && host.value("capacity").toLongLong() > 0)
+        stStr = QString("Android app volume: %1 free / %2").arg(formatBytes(host.value("free").toULongLong()), formatBytes(host.value("capacity").toULongLong()));
     if (plat.hasAndroidStorageAccess()) {
         const QStorageInfo sdSt(plat.androidStorageRoot());
         if (sdSt.isValid() && sdSt.bytesTotal() > 0)
@@ -376,32 +388,23 @@ SysInfoSnapshot collectAndroidSystemInfo() {
             .arg(qRound(plat.displayScale() * 100.0));
     }
     add(QStringLiteral("Display Resolution"), resStr);
-    add(QStringLiteral("Display Server"), QStringLiteral("Termux:X11 (X11 %1 · Openbox)").arg(qEnvironmentVariable("DISPLAY", QStringLiteral(":0"))));
+    add(QStringLiteral("Display Server"), (plat.isStandaloneApk() ? QStringLiteral("Xtigervnc (%1 · Openbox)") : QStringLiteral("Termux:X11 (%1 · Openbox)")).arg(qEnvironmentVariable("DISPLAY", QStringLiteral(":0"))));
     add(QStringLiteral("Graphics Renderer"), plat.graphicsRenderer());
 
     const QString tv = plat.termuxVersion();
     const QString tp = qEnvironmentVariable("PREFIX");
     QString termuxStr = tv.isEmpty() ? QStringLiteral("Rootless Linux / Termux-compatible userspace") : tv;
     if (!tp.isEmpty()) termuxStr += QStringLiteral(" (%1)").arg(tp);
-    add(QStringLiteral("Termux Environment"), termuxStr);
+    if (!plat.isStandaloneApk()) add(QStringLiteral("Termux Environment"), termuxStr);
 
-    // Session Uptime (from session start marker, falling back to /proc/uptime)
     QString upStr;
-    QFile sm(plat.stateDir() + QStringLiteral("/session-start-ts"));
-    if (sm.open(QIODevice::ReadOnly)) {
-        const qint64 startTs = QString::fromUtf8(sm.readAll()).trimmed().toLongLong();
-        const qint64 elapsed = qMax<qint64>(0, QDateTime::currentSecsSinceEpoch() - startTs);
-        const int h = int(elapsed / 3600);
-        const int m = int((elapsed % 3600) / 60);
-        upStr = h > 0 ? QStringLiteral("%1h %2m (session)").arg(h).arg(m) : QStringLiteral("%1m (session)").arg(m);
-    } else {
-        double upSec = readFirstLine(QStringLiteral("/proc/uptime")).section(' ', 0, 0).toDouble();
-        int totalMin = static_cast<int>(upSec / 60.0);
-        upStr = QStringLiteral("%1h %2m (host)").arg(totalMin / 60).arg(totalMin % 60);
-    }
+    const qint64 started = readFirstLine(plat.stateDir() + "/session-start-ts").toLongLong();
+    const qint64 seconds = QDateTime::currentSecsSinceEpoch() - started;
+    if (started > 0 && seconds >= 0)
+        upStr = QString("%1h %2m %3s").arg(seconds/3600).arg(seconds/60%60).arg(seconds%60);
     add(QStringLiteral("Session Uptime"), upStr);
     add(QStringLiteral("Installation Type"),
-        plat.runtimeKind() == Velqi::RuntimeKind::TermuxNative
+        plat.isStandaloneApk() ? QStringLiteral("Standalone APK · Debian ARM64 PRoot") : plat.runtimeKind() == Velqi::RuntimeKind::TermuxNative
             ? QStringLiteral("Rootless Native Termux ($PREFIX)")
             : QStringLiteral("Rootless Debian ARM64 PRoot + Native Termux:X11"));
 
@@ -431,7 +434,7 @@ QWidget *SettingsWindow::buildAboutPage() {
     titleCol->setSpacing(2);
     auto *nameLbl = new QLabel(android ? QStringLiteral("Velqi Desktop 0.2.1") : QStringLiteral("Velqi OS 0.2.1"), hdrCard);
     nameLbl->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::HeadlineMedium));
-    auto *subLbl = new QLabel(android ? QStringLiteral("Android / Termux:X11 Edition · Native ARM64")
+    auto *subLbl = new QLabel(android ? Velqi::Platform::instance().runtimeDisplayName()
                                       : QStringLiteral("Debian Bookworm · Woof-CE"), hdrCard);
     subLbl->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::LabelMedium));
     subLbl->setWordWrap(true);

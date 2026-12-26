@@ -129,8 +129,8 @@ object SessionManager {
     }
 
     fun startOrResume(width: Int, height: Int) {
-        desiredW = width.coerceIn(480, 2560) and 1.inv()
-        desiredH = height.coerceIn(480, 2560) and 1.inv()
+        desiredW = width.coerceIn(320, 4096) and 1.inv()
+        desiredH = height.coerceIn(320, 4096) and 1.inv()
         if (running.get()) {
             // Already running: just resize dynamically and reconnect display if needed
             val bridge = getDisplayBridge()
@@ -151,8 +151,8 @@ object SessionManager {
             appendLog("Session already active; skipping duplicate X11 start")
             return
         }
-        desiredW = width.coerceIn(480, 2560) and 1.inv()
-        desiredH = height.coerceIn(480, 2560) and 1.inv()
+        desiredW = width.coerceIn(320, 4096) and 1.inv()
+        desiredH = height.coerceIn(320, 4096) and 1.inv()
         userRequestedStop.set(false)
 
         val issues = RuntimeInstaller(appContext, paths, prefs).verifyInstallationIntegrity()

@@ -6,6 +6,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QSaveFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -47,7 +48,7 @@ public:
         root->setSpacing(0);
 
         auto *rail = new Velqi::Surface(Velqi::Surface::Low, 0, contentWidget());
-        rail->setFixedWidth(246);
+        rail->setFixedWidth(width()<640 ? 155 : 246);
         auto *rl = new QVBoxLayout(rail);
         rl->setContentsMargins(12, 10, 12, 12);
         rl->setSpacing(8);
@@ -173,14 +174,25 @@ private:
         m_editor->setPlainText(QString::fromUtf8(f.readAll()));
         m_editor->blockSignals(false);
         m_titleEdit->setText(QFileInfo(path).completeBaseName());
+        setHeaderTitle(m_titleEdit->text());
         updateStats();
     }
 
     void saveCurrent() {
         if (m_currentPath.isEmpty()) return;
-        QFile f(m_currentPath);
-        if (f.open(QIODevice::WriteOnly | QIODevice::Text))
-            f.write(m_editor->toPlainText().toUtf8());
+        QSaveFile f(m_currentPath);
+        const auto bytes = m_editor->toPlainText().toUtf8();
+        if (!f.open(QIODevice::WriteOnly) || f.write(bytes)!=bytes.size() || !f.commit()) {
+            m_metaLbl->setText(f.errorString());
+            return;
+        }
+        m_editor->document()->setModified(false);
+        for (int i=0;i<m_list->count();++i) {
+            auto *item=m_list->item(i);
+            if (item->data(Qt::UserRole).toString()!=m_currentPath) continue;
+            const auto preview=QString::fromUtf8(bytes.left(80)).simplified().left(24);
+            item->setText(QFileInfo(m_currentPath).completeBaseName()+"\n"+QDate::currentDate().toString("MMM d")+"  ·  "+(preview.isEmpty()?QString("Empty note"):preview));
+        }
         updateStats();
     }
 
@@ -195,6 +207,7 @@ private:
         if (newPath != m_currentPath && !QFile::exists(newPath)) {
             if (QFile::rename(m_currentPath, newPath)) {
                 m_currentPath = newPath;
+                setHeaderTitle(nt);
                 refreshList();
             }
         }
@@ -229,7 +242,7 @@ private:
         const int words = txt.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts).size();
         const auto &p = Velqi::Theme::instance().palette();
         m_metaLbl->setStyleSheet(QStringLiteral("color: %1; font-size: 12px; background: transparent;").arg(p.onSurfaceVariant.name()));
-        m_metaLbl->setText(QStringLiteral("%1 words  ·  %2 characters  ·  Saved").arg(words).arg(txt.size()));
+        m_metaLbl->setText(QStringLiteral("%1 words · %2 characters · %3").arg(words).arg(txt.size()).arg(m_editor->document()->isModified() ? "Editing" : "Saved"));
     }
 
     QString m_notesDir;

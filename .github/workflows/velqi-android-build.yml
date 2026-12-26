@@ -2,7 +2,7 @@ name: Build Velqi Desktop Android (Termux:X11 & Standalone APK)
 
 on:
   push:
-    branches: [velqi-android, velqi-android-apk]
+    branches: [velqi-android, velqi-android-apk, velqi-ota]
     paths:
       - 'velqi/**'
       - 'android/**'
@@ -58,13 +58,13 @@ jobs:
       - name: Upload ARM64 Desktop Overlay & Standalone Runtime
         uses: actions/upload-artifact@v4
         with:
-          name: velqi-desktop-android-0.2.1-arm64-runtime
+          name: velqi-desktop-android-0.2.2-arm64-runtime
           path: |
-            out/velqi-desktop-android-0.2.1-arm64.tar.gz
-            out/velqi-desktop-android-0.2.1-arm64.tar.gz.sha256
+            out/velqi-desktop-android-0.2.2-arm64.tar.gz
+            out/velqi-desktop-android-0.2.2-arm64.tar.gz.sha256
             out/velqi-desktop-android-manifest.json
-            out/velqi-android-runtime-0.2.1-arm64.tar.gz
-            out/velqi-android-runtime-0.2.1-arm64.tar.gz.sha256
+            out/velqi-android-runtime-0.2.2-arm64.tar.gz
+            out/velqi-android-runtime-0.2.2-arm64.tar.gz.sha256
             out/velqi-android-apk-manifest.json
 
   build-standalone-apk:
@@ -94,7 +94,7 @@ jobs:
       - name: Upload Standalone ARM64 APK
         uses: actions/upload-artifact@v4
         with:
-          name: velqi-desktop-0.2.1-arm64-apk
+          name: velqi-desktop-0.2.2-arm64-apk
           path: |
-            out/velqi-desktop-0.2.1-arm64.apk
-            out/velqi-desktop-0.2.1-arm64.apk.sha256
+            out/velqi-desktop-0.2.2-arm64-unsigned.apk
+            out/velqi-desktop-0.2.2-arm64-unsigned.apk.sha256

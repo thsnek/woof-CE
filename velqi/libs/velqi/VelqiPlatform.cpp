@@ -107,7 +107,7 @@ void Platform::detectRuntime() {
 QString Platform::runtimeDisplayName() const {
     switch (m_runtime) {
     case RuntimeKind::StandaloneApk:
-        return QStringLiteral("Android · Velqi Desktop Standalone APK (ARM64 PRoot + Embedded X11)");
+        return QStringLiteral("Android · Velqi Desktop Standalone APK (ARM64 PRoot + Xtigervnc)");
     case RuntimeKind::TermuxNative:
         return QStringLiteral("Android · Termux Native + Termux:X11 (ARM64)");
     case RuntimeKind::TermuxPRoot:

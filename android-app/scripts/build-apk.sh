@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# build-apk.sh — Reproducible builder for the standalone Velqi Desktop 0.2.1 ARM64 Android APK
+# build-apk.sh — Reproducible builder for the standalone Velqi Desktop 0.2.2 ARM64 Android APK
 # Outputs:
-#   out/velqi-desktop-0.2.1-arm64.apk (+ .sha256)
+#   out/velqi-desktop-0.2.2-arm64-unsigned.apk (+ .sha256)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${APP_ROOT}/.." && pwd)"
 OUT_DIR="${VELQI_OUT_DIR:-${REPO_ROOT}/out}"
-VELQI_VERSION="0.2.1"
-APK_OUT="${OUT_DIR}/velqi-desktop-${VELQI_VERSION}-arm64.apk"
+VELQI_VERSION="0.2.2"
+APK_OUT="${OUT_DIR}/velqi-desktop-${VELQI_VERSION}-arm64-unsigned.apk"
 
 export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/opt/android-sdk}}"
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
@@ -25,42 +25,25 @@ if [ ! -f "${APP_ROOT}/app/src/main/jniLibs/arm64-v8a/libproot.so" ] || \
     "${SCRIPT_DIR}/build-proot-ndk.sh"
 fi
 
-# 2. Generate a local signing keystore if VELQI_KEYSTORE_PATH is not provided
-KEYSTORE_PATH="${VELQI_KEYSTORE_PATH:-${APP_ROOT}/velqi-signing.jks}"
-if [ ! -f "$KEYSTORE_PATH" ]; then
-    echo "[build-apk] Generating local APK signing keystore at ${KEYSTORE_PATH}..."
-    keytool -genkeypair -v \
-        -keystore "$KEYSTORE_PATH" \
-        -storepass "${VELQI_KEYSTORE_PASS:-velqi-dev-store}" \
-        -alias "${VELQI_KEY_ALIAS:-velqi}" \
-        -keypass "${VELQI_KEY_PASS:-velqi-dev-store}" \
-        -keyalg RSA -keysize 2048 -validity 10000 \
-        -dname "CN=Velqi OS, OU=Android Desktop, O=Velqi, L=Bucharest, C=RO"
-fi
-
 # 3. Write local.properties for Gradle
 cat > "${APP_ROOT}/local.properties" <<EOF
 sdk.dir=${ANDROID_HOME}
 EOF
 
-# 4. Run unit tests and assemble signed release ARM64 APK
+# 4. Run unit tests and assemble unsigned release ARM64 APK
 echo "[build-apk] Running JVM unit tests and building release ARM64 APK..."
 cd "$APP_ROOT"
 GRADLE_BIN="${APP_ROOT}/gradlew"
 [ -x "$GRADLE_BIN" ] || GRADLE_BIN="$(command -v gradle)"
 "$GRADLE_BIN" --no-daemon testReleaseUnitTest assembleRelease
 
-BUILT_APK="${APP_ROOT}/app/build/outputs/apk/release/app-release.apk"
+BUILT_APK="${APP_ROOT}/app/build/outputs/apk/release/app-release-unsigned.apk"
 [ -f "$BUILT_APK" ] || { echo "ERROR: Built APK not found at $BUILT_APK" >&2; exit 1; }
 
 cp -f "$BUILT_APK" "$APK_OUT"
 (cd "$OUT_DIR" && sha256sum "$(basename "$APK_OUT")" > "$(basename "$APK_OUT").sha256")
 
-# 5. Verify APK signature, package metadata, and bundled ARM64 native libraries
-APKSIGNER="${ANDROID_HOME}/build-tools/36.0.0/apksigner"
 AAPT2="${ANDROID_HOME}/build-tools/36.0.0/aapt2"
-echo "[build-apk] Verifying APK signature..."
-"$APKSIGNER" verify --verbose "$APK_OUT" | head -n 15
 echo "[build-apk] Verifying APK manifest metadata..."
 "$AAPT2" dump badging "$APK_OUT" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|application-label:|native-code:)"
 echo "[build-apk] Verifying bundled ARM64 native libraries..."

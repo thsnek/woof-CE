@@ -1,0 +1,13 @@
+@import url("resource:///org/gtk/libgtk/theme/Adwaita/gtk-contained-dark.css");
+@define-color theme_selected_bg_color #496354;
+@define-color theme_selected_fg_color #f1f6ef;
+headerbar, .titlebar, menubar, menu, popover, treeview header button {
+  background: #242a26;
+  color: #eef2ec;
+  border-color: #46524b;
+}
+menuitem:hover, selection, row:selected, treeview:selected {
+  background: #496354;
+  color: #f1f6ef;
+}
+button:focus, entry:focus { border-color: #a6c7b0; }

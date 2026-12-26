@@ -894,7 +894,7 @@ PowerMenuDialog::PowerMenuDialog(QWidget *parent)
         addRow(QStringLiteral("logout"),  QStringLiteral("Log Out"),
                QStringLiteral("Close Velqi Desktop and return to Termux"), Logout, PreferenceRow::Middle);
         addRow(QStringLiteral("power"),   QStringLiteral("Stop Velqi Session"),
-               QStringLiteral("Stop desktop, audio, and Termux:X11 safely (keeps Android running)"),
+               QStringLiteral("Stop the desktop session and audio. Android stays on."),
                StopSession, PreferenceRow::Bottom);
     } else {
         const bool canSuspend = suspendSupported();

@@ -1,4 +1,5 @@
 #include "SettingsWindow.h"
+#include "VelqiPlatform.h"
 
 #include <QComboBox>
 #include <QDir>
@@ -524,7 +525,7 @@ QWidget *SettingsWindow::buildPowerPage() {
     QVBoxLayout *lay = nullptr;
     QWidget *page = makeScrollPage(m_stack, &lay);
     lay->addWidget(makePageTitle(QStringLiteral("Power & Performance"),
-                                 QStringLiteral("Battery status, display sleep, suspend support, and adaptive performance profiles."), page));
+                                 QStringLiteral("Power source and performance profiles."), page));
 
     // Battery readout
     QString batSummary = QStringLiteral("Desktop / AC Power — no battery detected.");
@@ -537,6 +538,8 @@ QWidget *SettingsWindow::buildPowerPage() {
             break;
         }
     }
+    const bool androidHost = Velqi::Platform::instance().isAndroid();
+    if (androidHost) batSummary = Velqi::Platform::instance().androidBatterySummary();
     auto *batRow = new Velqi::PreferenceRow(QStringLiteral("battery"), QStringLiteral("Power supply"), batSummary, Velqi::PreferenceRow::Top, page);
 
     // Screen blank timeout (xset)
@@ -585,6 +588,7 @@ QWidget *SettingsWindow::buildPowerPage() {
     lay->addWidget(batRow);
     lay->addWidget(toRow);
     lay->addWidget(suspRow);
+    if (androidHost) { toRow->hide(); suspRow->hide(); }
 
     // Adaptive Performance Profiles
     lay->addSpacing(6);

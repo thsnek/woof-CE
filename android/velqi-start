@@ -69,13 +69,13 @@ export PULSE_SERVER="127.0.0.1"
 
 # 4. Optional Hardware GPU acceleration (virgl_test_server_android) with automatic software fallback
 GPU_ENV="LIBGL_ALWAYS_SOFTWARE=1"
-if [ "$VELQI_GPU" != "software" ] && command -v virgl_test_server_android >/dev/null 2>&1; then
-    if ! pgrep -x virgl_test_server_android >/dev/null 2>&1; then
+if [ "$VELQI_GPU" = "virgl" ] && command -v virgl_test_server_android >/dev/null 2>&1; then
+    if ! pgrep -f "^([^ ]*/)?virgl_test_server_android( |$)" >/dev/null 2>&1; then
         virgl_test_server_android >"${LOG_DIR}/virgl.log" 2>&1 &
         echo $! > "${STATE_DIR}/virgl.pid"
         sleep 0.4
     fi
-    if pgrep -x virgl_test_server_android >/dev/null 2>&1; then
+    if pgrep -f "^([^ ]*/)?virgl_test_server_android( |$)" >/dev/null 2>&1; then
         GPU_ENV="GALLIUM_DRIVER=virpipe MESA_GL_VERSION_OVERRIDE=4.0"
         echo "[velqi-start] Hardware GPU bridge active (virglrenderer-android)."
     else
@@ -129,6 +129,14 @@ if [ -f "$HOME/.config/velqi/input.conf" ] && command -v setxkbmap >/dev/null 2>
     [ -n "$KB" ] && setxkbmap "$KB" 2>/dev/null || true
 fi
 
+mkdir -p "$HOME/.local/share/velqi"
+date +%s > "$HOME/.local/share/velqi/session-start-ts"
+export MOZ_GTK_TITLEBAR_DECORATION=system
+export GTK_THEME=Velqi
+if [ "${GALLIUM_DRIVER:-}" = virpipe ] && ! timeout 3 glxinfo -B >/dev/null 2>&1; then
+    unset GALLIUM_DRIVER MESA_GL_VERSION_OVERRIDE
+    export LIBGL_ALWAYS_SOFTWARE=1
+fi
 # Start Openbox EWMH WM
 OB_CFG="${VELQI_PREFIX:-${PREFIX:-/usr}}/share/velqi/openbox/rc.xml"
 [ -f "$OB_CFG" ] || OB_CFG="/usr/share/velqi/openbox/rc.xml"

@@ -10,11 +10,11 @@ android {
     buildToolsVersion = "36.0.0"
 
     defaultConfig {
-        applicationId = "dev.velqios.desktop"
+        applicationId = "dev.velqios.desktop.mobile"
         minSdk = 29
         targetSdk = 36
-        versionCode = 201
-        versionName = "0.2.1"
+        versionCode = 202
+        versionName = "0.2.2"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -28,17 +28,6 @@ android {
         }
     }
 
-    signingConfigs {
-        create("velqiRelease") {
-            val ksPath = System.getenv("VELQI_KEYSTORE_PATH")
-                ?: rootProject.file("velqi-signing.jks").absolutePath
-            storeFile = file(ksPath)
-            storePassword = System.getenv("VELQI_KEYSTORE_PASS") ?: "velqi-dev-store"
-            keyAlias = System.getenv("VELQI_KEY_ALIAS") ?: "velqi"
-            keyPassword = System.getenv("VELQI_KEY_PASS") ?: "velqi-dev-store"
-        }
-    }
-
     buildTypes {
         debug {
             isMinifyEnabled = false
@@ -46,13 +35,7 @@ android {
         release {
             isMinifyEnabled = false
             isShrinkResources = false
-            val ksPath = System.getenv("VELQI_KEYSTORE_PATH")
-                ?: rootProject.file("velqi-signing.jks").absolutePath
-            signingConfig = if (file(ksPath).exists()) {
-                signingConfigs.getByName("velqiRelease")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            // Sign offline with the persistent mobile key after CI.
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

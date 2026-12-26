@@ -54,7 +54,7 @@ QWidget *SettingsWindow::buildAndroidInputModePage() {
     autoSw->setChecked(plat.autoDetectInput());
     auto *autoRow = new Velqi::PreferenceRow(
         QStringLiteral("keyboard"), QStringLiteral("Auto-Detect External Mouse / Keyboard"),
-        QStringLiteral("Prefer Mouse Mode automatically when Android / Termux:X11 exposes an external pointer"),
+        QStringLiteral("Prefer Mouse Mode automatically when Android exposes an external pointer"),
         Velqi::PreferenceRow::Middle, page);
     autoRow->setTrailingWidget(autoSw);
     connect(autoSw, &QAbstractButton::toggled, this, [](bool on) {
@@ -83,7 +83,7 @@ QWidget *SettingsWindow::buildAndroidInputModePage() {
     connect(oskBtn, &QAbstractButton::clicked, this, []() { Velqi::Platform::instance().toggleVirtualKeyboard(); });
     auto *oskActionRow = new Velqi::PreferenceRow(
         QStringLiteral("keyboard"), QStringLiteral("Virtual Keyboard"),
-        QStringLiteral("Uses Termux:X11 soft keyboard / extra-keys bar (or Onboard if installed)"),
+        QStringLiteral("Use the host keyboard controls"),
         Velqi::PreferenceRow::Top, page);
     oskActionRow->setTrailingWidget(oskBtn);
     l->addWidget(oskActionRow);
@@ -133,7 +133,7 @@ QWidget *SettingsWindow::buildAndroidDisplayPage() {
     auto &plat = Velqi::Platform::instance();
     l->addWidget(makePageTitle(
         QStringLiteral("Display & Orientation"),
-        QStringLiteral("Responsive display scaling and orientation behavior for Termux:X11."), page));
+        QStringLiteral("Responsive display scaling and orientation behavior for Android."), page));
 
     QString resStr = QStringLiteral("Unknown");
     QString orientStr = QStringLiteral("Landscape");
@@ -143,8 +143,8 @@ QWidget *SettingsWindow::buildAndroidDisplayPage() {
     }
 
     auto *infoRow = new Velqi::PreferenceRow(
-        QStringLiteral("display"), QStringLiteral("Current Termux:X11 Surface"),
-        QStringLiteral("%1 · %2 · Dynamic resolution & rotation handled automatically by Termux:X11")
+        QStringLiteral("display"), QStringLiteral("Current display surface"),
+        QStringLiteral("%1 · %2 · Dynamic resolution & rotation managed by the host")
             .arg(resStr, orientStr),
         Velqi::PreferenceRow::Top, page);
     l->addWidget(infoRow);
@@ -187,7 +187,7 @@ QWidget *SettingsWindow::buildAndroidDisplayPage() {
     auto *nl = new QVBoxLayout(noteCard);
     nl->setContentsMargins(14, 12, 14, 12);
     auto *nlbl = new QLabel(
-        QStringLiteral("Managed by Android: Display brightness, refresh rate, auto-rotate lock, and external HDMI/DisplayPort mirroring are controlled by Android System Settings and the Termux:X11 app Preferences."),
+        QStringLiteral("Managed by Android: Display brightness, refresh rate, auto-rotate lock, and external HDMI/DisplayPort mirroring are controlled by Android System Settings."),
         noteCard);
     nlbl->setWordWrap(true);
     nlbl->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::LabelMedium));
@@ -388,7 +388,7 @@ QWidget *SettingsWindow::buildAndroidSessionPage() {
     auto *stopBtn = new Velqi::Button(QStringLiteral("Stop Session"), Velqi::Button::Danger, page);
     connect(stopBtn, &QAbstractButton::clicked, this, [this]() {
         if (Velqi::ConfirmDialog::ask(this, QStringLiteral("Stop Velqi Session"),
-                QStringLiteral("Stop Velqi Desktop, audio bridge, and Termux:X11? Your personal files are preserved."),
+                QStringLiteral("Stop Velqi Desktop, audio bridge, and display server? Your personal files are preserved."),
                 QStringLiteral("Stop Session"), true)) {
             Velqi::PowerMenuDialog::executeAction(Velqi::PowerMenuDialog::StopSession);
         }
@@ -426,7 +426,7 @@ QWidget *SettingsWindow::buildAndroidSessionPage() {
                        "• Wi-Fi, Mobile Data, VPN & Airplane Mode — Android Network Settings\n"
                        "• Bluetooth Pairing & Audio Devices — Android Connected Devices\n"
                        "• Screen Brightness & Auto-Rotate Lock — Android Display Settings\n"
-                       "• Battery Optimization Exemption (recommended for Termux & Termux:X11) — Android App Battery Settings\n"
+                       "• Battery Optimization Exemption (optional) — Android App Battery Settings\n"
                        "• Device Reboot / Power Off — Android Power Button"),
         managedCard);
     mlbl->setWordWrap(true);

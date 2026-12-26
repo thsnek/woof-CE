@@ -101,6 +101,7 @@ public:
     explicit DesktopCanvas(QWidget *parent = nullptr);
     void refreshGeometry();
     void reloadWallpaper();
+    void loadShortcuts();
 
 signals:
     void desktopClicked();

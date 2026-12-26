@@ -2,6 +2,7 @@
 #include "VelqiPlatform.h"
 
 #include <QApplication>
+#include <QPalette>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -580,8 +581,8 @@ QString Theme::buildStyleSheet() const {
             background-color: %2;
             color: %3;
         }
-        QHeaderView::section {
-            background: transparent;
+        QHeaderView, QHeaderView::section, QTableCornerButton::section, QComboBoxPrivateContainer {
+            background-color: %7;
             color: %10;
             border: none;
             border-bottom: 1px solid %8;
@@ -715,6 +716,19 @@ void Theme::applyToApplication() {
         return;
     m_lastAppliedStyleSheet = ss;
     qApp->setFont(font(TypeRole::BodyMedium));
+    QPalette qt = qApp->palette();
+    const auto &colors = palette();
+    qt.setColor(QPalette::Window, colors.surface);
+    qt.setColor(QPalette::Base, colors.surfaceContainer);
+    qt.setColor(QPalette::AlternateBase, colors.surfaceContainerLow);
+    qt.setColor(QPalette::Button, colors.surfaceContainerHigh);
+    for (auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText}) {
+        qt.setColor(role, colors.onSurface);
+        qt.setColor(QPalette::Disabled, role, colors.onSurfaceVariant);
+    }
+    qt.setColor(QPalette::Highlight, colors.secondaryContainer);
+    qt.setColor(QPalette::HighlightedText, colors.onSecondaryContainer);
+    qApp->setPalette(qt);
     qApp->setStyleSheet(ss);
 }
 

@@ -7,7 +7,7 @@ STATE_DIR="${VELQI_STATE_DIR:-${HOME}/.local/share/velqi}"
 BACKUP_DIR="${STATE_DIR}/backups"
 CONF_DIR="${HOME}/.config/velqi"
 PREFIX_DIR="${VELQI_PREFIX:-${PREFIX:-/usr}}"
-REPO_RAW="${VELQI_ANDROID_RELEASE_URL:-https://github.com/thsnek/woof-CE/releases/latest/download}"
+source "$PREFIX_DIR/share/velqi/ota.sh"
 VERSION_FILE="${PREFIX_DIR}/share/velqi/version"
 CURRENT_VER="$(cat "$VERSION_FILE" 2>/dev/null || cat /etc/velqi/version 2>/dev/null || echo '0.2.1')"
 CMD="${1:-status-json}"
@@ -33,24 +33,12 @@ EOF
 }
 
 cmd_check() {
-    echo "[velqi-android-update] Current Velqi Desktop version: ${CURRENT_VER} (Android ARM64 userspace)"
-    local manifest_url="${REPO_RAW}/velqi-desktop-android-manifest.json"
-    local tmp
-    tmp="$(mktemp)"
-    trap 'rm -f "$tmp"' RETURN
-    if curl -fsSL --connect-timeout 10 "$manifest_url" -o "$tmp" 2>/dev/null; then
-        local remote_ver notes
-        remote_ver="$(jq -r '.version // empty' "$tmp" 2>/dev/null || true)"
-        notes="$(jq -r '.release_notes // "No release notes provided."' "$tmp" 2>/dev/null || true)"
-        if [ -n "$remote_ver" ] && [ "$remote_ver" != "$CURRENT_VER" ]; then
-            echo "UPDATE_AVAILABLE=${remote_ver}"
-            echo "Release Notes: ${notes}"
-        else
-            echo "[velqi-android-update] Velqi Desktop ${CURRENT_VER} is up to date."
-        fi
-    else
-        echo "[velqi-android-update] Remote release feed unreachable (offline or pre-release build). Local version: ${CURRENT_VER}."
-    fi
+    [[ "$(uname -m)" == aarch64 && "${VELQI_RUNTIME:-termux-proot}" == termux-proot ]] ||
+      { echo "Use Android app settings for standalone updates. Native Termux needs a Bionic build." >&2; exit 1; }
+    ota_fetch termux-arm64 "$STATE_DIR/channel.json"
+    local next
+    next="$(jq -r .version "$STATE_DIR/channel.json")"
+    if ota_newer "$CURRENT_VER" "$next"; then echo "UPDATE_AVAILABLE=$next"; else echo UP_TO_DATE; fi
 }
 
 create_snapshot() {
@@ -58,48 +46,25 @@ create_snapshot() {
     ts="$(date -u +%Y%m%d-%H%M%S)"
     snap="${BACKUP_DIR}/velqi-snapshot-${CURRENT_VER}-${ts}.tar.gz"
     echo "[velqi-android-update] Creating pre-update userspace snapshot: $(basename "$snap")..."
-    local items=()
-    for p in bin/velqi-* lib/libvelqi.so share/velqi; do
-        [ -e "${PREFIX_DIR}/${p}" ] && items+=("$p")
-    done
-    if [ "${#items[@]}" -gt 0 ]; then
-        tar -czf "$snap" -C "$PREFIX_DIR" "${items[@]}" 2>/dev/null || true
-    fi
+    (cd "$PREFIX_DIR"; tar -czf "$snap.part" bin/velqi-* lib/libvelqi.so* share/velqi share/applications share/themes/Velqi)
+    mv "$snap.part" "$snap"
     # Keep last 3 snapshots to conserve Android storage
     ls -1t "${BACKUP_DIR}"/velqi-snapshot-*.tar.gz 2>/dev/null | tail -n +4 | xargs -r rm -f
 }
 
 cmd_apply() {
-    local tarball="${2:-}"
-    local tmpdir
-    tmpdir="$(mktemp -d)"
-    trap 'rm -rf "$tmpdir"' RETURN
-
-    echo "in_progress" > "${STATE_DIR}/update.state"
+    cmd_check
+    local next file
+    next="$(jq -r .version "$STATE_DIR/channel.json")"
+    ota_newer "$CURRENT_VER" "$next" || return 0
+    file="$STATE_DIR/$next.tar.gz"
+    ota_download "$(jq -er .artifacts.overlay.url "$STATE_DIR/channel.json")" "$(jq -er .artifacts.overlay.sha256 "$STATE_DIR/channel.json")" "$file"
+    tar -tzf "$file" >/dev/null
     create_snapshot
-
-    if [ -n "$tarball" ] && [ -f "$tarball" ]; then
-        echo "[velqi-android-update] Applying local ARM64 bundle: $tarball"
-        cp "$tarball" "${tmpdir}/bundle.tar.gz"
-    else
-        local url="${REPO_RAW}/velqi-desktop-android-arm64.tar.gz"
-        local sha_url="${url}.sha256"
-        echo "[velqi-android-update] Downloading ${url}..."
-        curl -fL --progress-bar "$url" -o "${tmpdir}/bundle.tar.gz"
-        if curl -fsSL "$sha_url" -o "${tmpdir}/bundle.tar.gz.sha256" 2>/dev/null; then
-            local expected actual
-            expected="$(awk '{print $1}' "${tmpdir}/bundle.tar.gz.sha256")"
-            actual="$(sha256sum "${tmpdir}/bundle.tar.gz" | awk '{print $1}')"
-            if [ "$expected" != "$actual" ]; then
-                echo "[velqi-android-update] ERROR: SHA-256 verification failed!" >&2
-                echo "failed" > "${STATE_DIR}/update.state"
-                return 1
-            fi
-            echo "[velqi-android-update] SHA-256 checksum verified OK."
-        fi
-    fi
-
-    tar -xzf "${tmpdir}/bundle.tar.gz" -C "$PREFIX_DIR" --strip-components=1
+    echo in_progress > "$STATE_DIR/update.state"
+    tar --unlink-first -xzvf "$file" -C "$PREFIX_DIR" --strip-components=1
+    echo "$(date -u +%FT%TZ) installed $next" >> "$STATE_DIR/history"
+    rm -f "$file"
     command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "${PREFIX_DIR}/share/applications" 2>/dev/null || true
     command -v ldconfig >/dev/null 2>&1 && ldconfig 2>/dev/null || true
     rm -f "${STATE_DIR}/update.state"
@@ -114,8 +79,9 @@ cmd_rollback() {
         return 1
     fi
     echo "[velqi-android-update] Restoring userspace snapshot: $(basename "$latest")..."
-    tar -xzf "$latest" -C "$PREFIX_DIR"
+    tar --unlink-first -xzf "$latest" -C "$PREFIX_DIR"
     rm -f "${STATE_DIR}/update.state"
+    echo "$(date -u +%FT%TZ) rollback $latest" >> "$STATE_DIR/history"
     echo "[velqi-android-update] Rollback complete. Restart Velqi Desktop to activate."
 }
 

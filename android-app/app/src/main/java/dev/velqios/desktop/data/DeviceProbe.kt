@@ -133,11 +133,40 @@ object DeviceProbe {
 
     fun exportBatterySummaryForGuest(context: Context, outFile: File) {
         runCatching {
+            val info = ActivityManager.MemoryInfo()
+            context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info)
+            val stats = StatFs(context.filesDir.path)
+            // All standalone services and PRoot descendants run under our app UID.
+            // Prefer PSS to avoid counting shared libraries once per process.
+            val uid = android.os.Process.myUid()
+            var total = 0L
+            var count = 0
+            var skipped = 0
+            File("/proc").listFiles()?.forEach { dir ->
+                if (dir.name.toIntOrNull() == null) return@forEach
+                if (runCatching { android.system.Os.stat(dir.path).st_uid }.getOrNull() != uid) return@forEach
+                val pss = runCatching { File(dir, "smaps_rollup").useLines { lines ->
+                    lines.first { it.startsWith("Pss:") }.substringAfter(':').trim().substringBefore(' ').toLong()
+                } }.getOrNull()
+                if (pss != null) { count++; total += pss } else skipped++
+            }
+            val metrics = File(outFile.parentFile, "host.ini")
+            val tmp = File.createTempFile("host", ".tmp", metrics.parentFile)
+            tmp.writeText("total=${info.totalMem}\navailable=${info.availMem}\nfree=${stats.availableBytes}\ncapacity=${stats.totalBytes}\npss=${total*1024}\ncount=$count\nskipped=$skipped\n")
+            android.system.Os.rename(tmp.path, metrics.path)
             val bm = context.getSystemService(BatteryManager::class.java) ?: return
             val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
             if (pct in 0..100) {
                 val charging = bm.isCharging
-                val txt = if (charging) "$pct% · Charging" else "$pct%"
+                val battery = context.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+                val source = when (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1)) {
+                    0 -> "Battery"
+                    BatteryManager.BATTERY_PLUGGED_USB -> "USB"
+                    BatteryManager.BATTERY_PLUGGED_AC -> "AC"
+                    BatteryManager.BATTERY_PLUGGED_WIRELESS -> "Wireless"
+                    else -> "Source unavailable"
+                }
+                val txt = "$pct% · $source · " + if (charging) "Charging" else "Not charging"
                 outFile.parentFile?.mkdirs()
                 outFile.writeText(txt)
             }

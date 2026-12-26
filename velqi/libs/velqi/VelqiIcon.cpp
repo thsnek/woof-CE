@@ -1,4 +1,7 @@
 #include "VelqiIcon.h"
+#include <QStandardPaths>
+#include <QRegularExpression>
+#include <QDir>
 #include "VelqiPerformance.h"
 #include "VelqiPlatform.h"
 #include "VelqiTheme.h"
@@ -41,6 +44,8 @@ QByteArray loadSvgBytes(const QString &path) {
 } // namespace
 
 void Icon::clearCache() {
+    pathCache().clear();
+    svgByteCache().clear();
     QPixmapCache::clear();
 }
 
@@ -111,11 +116,21 @@ QPixmap Icon::appPixmap(const QString &appKey, int size) {
         key = QStringLiteral("velqi");
 
     const bool dark = Theme::instance().isDark();
-    const QString cacheKey = QStringLiteral("va:%1:%2:%3").arg(key).arg(size).arg(dark ? 1 : 0);
+    const QString cacheKey = QStringLiteral("va:%1:%2:%3").arg(appKey).arg(size).arg(dark ? 1 : 0);
     QPixmap pm;
     if (QPixmapCache::find(cacheKey, &pm))
         return pm;
 
+    // XDG names and absolute paths are case-sensitive.
+    auto render = [&](const QString &path) {
+        QPixmap result = QIcon(path).pixmap(size, size);
+        if (!result.isNull()) QPixmapCache::insert(cacheKey, result);
+        return result;
+    };
+    if (QDir::isAbsolutePath(appKey) && QFileInfo(appKey).isFile()) {
+        pm = render(appKey);
+        if (!pm.isNull()) return pm;
+    }
     const QString appFile = iconPath(QStringLiteral("app-") + key);
     QByteArray svg = loadSvgBytes(appFile);
     if (!svg.isEmpty()) {
@@ -136,7 +151,28 @@ QPixmap Icon::appPixmap(const QString &appKey, int size) {
         }
     }
 
-    // Fallback for third-party Store packages that supply a monochrome symbol name
+    QStringList names{appKey};
+    if (key.contains("firefox")) names << "firefox-esr" << "firefox";
+    const auto roots = QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation);
+    for (QString name : names) {
+        if (name.contains('/')) continue;
+        name.remove(QRegularExpression("[.](png|svg|xpm)$"));
+        for (const QString &root : roots) {
+            for (const QString &folder : {"scalable", "64x64", "48x48", "128x128", "32x32", "256x256", "24x24", "16x16", "pixmaps"}) {
+                QString base = folder == "pixmaps" ? root + "/pixmaps/" : root + "/icons/hicolor/" + folder + "/apps/";
+                for (const auto &ext : {".svg", ".png", ".xpm"}) {
+                    const QString path = base + name + ext;
+                    if (!QFileInfo(path).isFile()) continue;
+                    pm = render(path);
+                    if (!pm.isNull()) return pm;
+                }
+            }
+        }
+        pm = QIcon::fromTheme(name).pixmap(size, size);
+        if (!pm.isNull()) { QPixmapCache::insert(cacheKey, pm); return pm; }
+    }
+    if (iconPath(key).isEmpty() || !QFile::exists(iconPath(key))) key = QStringLiteral("apps");
+
     const auto &pal = Theme::instance().palette();
     pm = QPixmap(size, size);
     pm.fill(Qt::transparent);
