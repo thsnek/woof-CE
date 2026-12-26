@@ -2,6 +2,8 @@ package dev.velqios.desktop.runtime
 
 import java.io.*
 import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.LinkOption
 import java.security.MessageDigest
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
@@ -31,7 +33,7 @@ internal class RuntimeTree(private val home:File) {
                         Files.isRegularFile(src) -> {
                             val key=Files.readAttributes(src,java.nio.file.attribute.BasicFileAttributes::class.java).fileKey()
                             val original=key?.let { copies[it] }
-                            if(original!=null) Files.createLink(dest,original)
+                            if(original!=null) linkOrCopy(dest,original)
                             else {
                                 Files.copy(src,dest)
                                 if(key!=null) copies[key]=dest
@@ -138,7 +140,7 @@ internal class RuntimeTree(private val home:File) {
                         val target = File(staging, entry.linkName.removePrefix("./").removePrefix("/"))
                         if (outFile.exists()) check(outFile.delete())
                         require(target.canonicalFile.toPath().startsWith(staging.canonicalFile.toPath()))
-                        Files.createLink(outFile.toPath(),target.toPath())
+                        linkOrCopy(outFile.toPath(),target.toPath())
                     }
                     entry.isFile -> {
                         outFile.parentFile?.mkdirs()
@@ -210,4 +212,26 @@ internal fun File.removeTree() {
     if (java.nio.file.Files.isSymbolicLink(toPath())) { delete(); return }
     if (isDirectory) listFiles()?.forEach { it.removeTree() }
     check(!exists() || delete()) { "Cannot remove $name" }
+}
+
+// Some Android app sandboxes deny link(2) even inside private storage.
+internal fun linkOrCopy(dest: Path, source: Path,
+                        link: (Path, Path) -> Path = Files::createLink) {
+    require(Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) { "Invalid runtime link target: $source" }
+    val failure = try {
+        link(dest, source)
+        return
+    } catch (e: Exception) {
+        if (e !is IOException && e !is UnsupportedOperationException && e !is SecurityException) throw e
+        e
+    }
+    try {
+        // Never replace an existing destination or follow a destination symlink.
+        Files.copy(source, dest)
+        if (source.toFile().canExecute() && !dest.toFile().setExecutable(true, true))
+            throw IOException("Cannot restore executable permissions for $dest")
+    } catch (e: Exception) {
+        e.addSuppressed(failure)
+        throw e
+    }
 }
