@@ -68,11 +68,17 @@ public:
 
         auto *btnRow = new QHBoxLayout();
         btnRow->setSpacing(8);
-        auto *checkBtn = new Velqi::Button(QStringLiteral("Check for updates"), Velqi::Button::Filled, hero);
+        m_checkBtn = new Velqi::Button(QStringLiteral("Check for updates"), Velqi::Button::Filled, hero);
         m_applyBtn = new Velqi::Button(QStringLiteral("Install update"), Velqi::Button::Tonal, hero);
+        m_cancelBtn = new Velqi::Button(QStringLiteral("Cancel"), Velqi::Button::Outlined, hero);
+        m_apkBtn = new Velqi::Button(QStringLiteral("Update Android App"), Velqi::Button::Outlined, hero);
         m_applyBtn->setEnabled(false);
-        btnRow->addWidget(checkBtn);
+        m_cancelBtn->hide();
+        m_apkBtn->hide();
+        btnRow->addWidget(m_checkBtn);
         btnRow->addWidget(m_applyBtn);
+        btnRow->addWidget(m_cancelBtn);
+        btnRow->addWidget(m_apkBtn);
         btnRow->addStretch(1);
 
         htxt->addWidget(m_headline);
@@ -84,29 +90,41 @@ public:
         m_headline->setWordWrap(true);
         m_subline->setWordWrap(true);
         col->addWidget(hero);
+
         const auto &platform = Velqi::Platform::instance();
-        const bool apk = platform.isStandaloneApk();
-        if (apk) checkBtn->setText("Open Android updates");
-        m_applyBtn->setVisible(!apk);
-        if (platform.isAndroid() && !apk) {
-            auto *channel = new QComboBox(colHost);
-            channel->addItems({"stable","beta","development"});
-            QDir().mkpath(QDir::homePath()+"/.config/velqi");
-            const QString config = QDir::homePath()+"/.config/velqi/update-channel";
+        if (platform.isAndroid()) {
+            auto *chanRow = new Velqi::PreferenceRow(
+                QStringLiteral("updates"), QStringLiteral("Release Channel"),
+                QStringLiteral("Select which signed release channel to track"),
+                Velqi::PreferenceRow::Single, colHost);
+            auto *channel = new QComboBox(chanRow);
+            channel->addItem(QStringLiteral("Stable"), QStringLiteral("stable"));
+            channel->addItem(QStringLiteral("Beta"), QStringLiteral("beta"));
+            channel->addItem(QStringLiteral("Development"), QStringLiteral("development"));
+            QDir().mkpath(QDir::homePath() + QStringLiteral("/.config/velqi"));
+            const QString config = QDir::homePath() + QStringLiteral("/.config/velqi/update-channel");
             QFile f(config);
-            if (f.open(QIODevice::ReadOnly)) channel->setCurrentText(QString::fromUtf8(f.readAll()).trimmed());
-            connect(channel, &QComboBox::currentTextChanged, this, [this,config](const QString &value) {
+            if (f.open(QIODevice::ReadOnly)) {
+                const int idx = channel->findData(QString::fromUtf8(f.readAll()).trimmed());
+                if (idx >= 0) channel->setCurrentIndex(idx);
+            }
+            connect(channel, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, channel, config](int idx) {
+                const QString value = channel->itemData(idx).toString();
                 QFile out(config);
-                if (!out.open(QIODevice::WriteOnly)) { m_headline->setText(out.errorString()); return; }
-                out.write(value.toUtf8()); out.close();
+                if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                    m_headline->setText(out.errorString());
+                    return;
+                }
+                out.write(value.toUtf8());
+                out.close();
                 m_applyBtn->setEnabled(false);
                 checkUpdates();
             });
-            col->addWidget(channel);
-            QTimer::singleShot(300, this, &UpdatesWindow::checkUpdates);
+            chanRow->setTrailingWidget(channel);
+            col->addWidget(chanRow);
         }
 
-        // Dual System Partitions (clean consumer clarity)
+        // Dual System Partitions (PC A/B edition)
         auto *secLbl = new QLabel(QStringLiteral("SYSTEM PARTITIONS"), colHost);
         secLbl->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::LabelMedium));
         secLbl->setObjectName(QStringLiteral("updMuted"));
@@ -169,31 +187,40 @@ public:
         auto *appsBtn = new Velqi::Button(QStringLiteral("Update apps"), Velqi::Button::Tonal, appsRow);
         appsRow->setTrailingWidget(appsBtn);
 
-        auto *rbRow = new Velqi::PreferenceRow(
-            QStringLiteral("reboot"), QStringLiteral("System recovery"),
-            QStringLiteral("Switch back to the previous verified system version on next restart"),
+        m_repairRow = new Velqi::PreferenceRow(
+            QStringLiteral("wrench"), QStringLiteral("Verify & repair installation"),
+            QStringLiteral("Detect missing or corrupted desktop components and restore from signed releases"),
+            Velqi::PreferenceRow::Middle, colHost);
+        m_repairBtn = new Velqi::Button(QStringLiteral("Verify & repair"), Velqi::Button::Tonal, m_repairRow);
+        m_repairRow->setTrailingWidget(m_repairBtn);
+
+        m_rbRow = new Velqi::PreferenceRow(
+            QStringLiteral("reboot"),
+            platform.isAndroid() ? QStringLiteral("Userspace snapshot rollback") : QStringLiteral("System recovery"),
+            platform.isAndroid() ? QStringLiteral("Checking available rollback snapshots…")
+                                 : QStringLiteral("Switch back to the previous verified system version on next restart"),
             Velqi::PreferenceRow::Bottom, colHost);
-        auto *rbBtn = new Velqi::Button(QStringLiteral("Roll back"), Velqi::Button::Danger, rbRow);
-        rbRow->setTrailingWidget(rbBtn);
+        m_rbBtn = new Velqi::Button(platform.isAndroid() ? QStringLiteral("Restore snapshot") : QStringLiteral("Roll back"),
+                                    Velqi::Button::Danger, m_rbRow);
+        m_rbRow->setTrailingWidget(m_rbBtn);
 
         groupCol->addWidget(dataRow);
         groupCol->addWidget(appsRow);
-        groupCol->addWidget(rbRow);
         if (platform.isAndroid()) {
-            m_slotACard->hide(); m_slotBCard->hide(); secLbl->hide();
-            rbRow->hide(); dataRow->hide();
-            if (!apk) {
-                rbBtn->setParent(colHost);
-                rbBtn->setText("Restore desktop snapshot");
-                groupCol->addWidget(rbBtn);
-                rbBtn->show();
-            }
+            m_slotACard->hide();
+            m_slotBCard->hide();
+            secLbl->hide();
+            m_rbBtn->setEnabled(false);
+            groupCol->addWidget(m_repairRow);
+        } else {
+            m_repairRow->hide();
         }
+        groupCol->addWidget(m_rbRow);
         col->addLayout(groupCol);
 
         m_logWrap = new Velqi::Surface(Velqi::Surface::Low, 10, colHost);
         m_logWrap->setBordered(true);
-        m_logWrap->setFixedHeight(130);
+        m_logWrap->setFixedHeight(150);
         auto *ll = new QVBoxLayout(m_logWrap);
         ll->setContentsMargins(10, 8, 10, 8);
         m_log = new QPlainTextEdit(m_logWrap);
@@ -209,10 +236,17 @@ public:
         ol->addWidget(colHost, 1);
         scroll->setWidget(outer);
 
-        connect(checkBtn, &QAbstractButton::clicked, this, &UpdatesWindow::checkUpdates);
+        connect(m_checkBtn, &QAbstractButton::clicked, this, &UpdatesWindow::checkUpdates);
         connect(m_applyBtn, &QAbstractButton::clicked, this, &UpdatesWindow::applySystemUpdate);
+        connect(m_cancelBtn, &QAbstractButton::clicked, this, [this]() {
+            if (m_activeProc) m_activeProc->kill();
+        });
+        connect(m_apkBtn, &QAbstractButton::clicked, this, []() {
+            Velqi::Platform::instance().openAndroidAppSettings(QStringLiteral("updates"));
+        });
         connect(appsBtn, &QAbstractButton::clicked, this, &UpdatesWindow::upgradeApps);
-        connect(rbBtn, &QAbstractButton::clicked, this, &UpdatesWindow::rollbackSlot);
+        connect(m_repairBtn, &QAbstractButton::clicked, this, &UpdatesWindow::repairInstallation);
+        connect(m_rbBtn, &QAbstractButton::clicked, this, &UpdatesWindow::rollbackSlot);
 
         connect(&Velqi::Theme::instance(), &Velqi::Theme::changed, this, &UpdatesWindow::applyTheme);
         refreshStatus();
@@ -242,58 +276,107 @@ private:
         const bool android = Velqi::Platform::instance().isAndroid();
         const QString bin = android ? QStringLiteral("velqi-android-update") : QStringLiteral("velqi-sysupdate");
         auto *p = new QProcess(this);
-        connect(p, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, p, android](int, QProcess::ExitStatus) {
+        connect(p, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, p, android](int rc, QProcess::ExitStatus) {
             QJsonObject o = QJsonDocument::fromJson(p->readAllStandardOutput()).object();
-            if (!o.isEmpty()) {
-                const QString ver = o.value("version").toString(o.value("current_version").toString());
+            p->deleteLater();
+            if (rc == 0 && !o.isEmpty()) {
+                const QString ver = o.value(QStringLiteral("version")).toString(o.value(QStringLiteral("current_version")).toString());
+                const QString ch = o.value(QStringLiteral("channel")).toString(QStringLiteral("stable"));
                 m_activeSlot = o.value(QStringLiteral("active_slot")).toString(QStringLiteral("slot_a"));
-                m_subline->setText(android ? QStringLiteral("Version %1  ·  Android Rootless Userspace").arg(ver)
-                                           : QStringLiteral("Version %1  ·  Linux").arg(ver));
+                m_subline->setText(android
+                    ? QStringLiteral("Version %1  ·  %2 channel  ·  Android Rootless Userspace").arg(ver, ch)
+                    : QStringLiteral("Version %1  ·  Linux").arg(ver));
+                if (android) {
+                    const int snaps = o.value(QStringLiteral("snapshots")).toInt(0);
+                    const bool hasRb = o.value(QStringLiteral("has_rollback")).toBool(snaps > 0);
+                    const QString latest = o.value(QStringLiteral("latest_snapshot")).toString(QStringLiteral("none"));
+                    m_rbBtn->setEnabled(hasRb);
+                    m_rbRow->setSubtitle(hasRb
+                        ? QStringLiteral("%1 verified snapshot(s) ready · Latest: %2").arg(snaps).arg(latest)
+                        : QStringLiteral("Disabled — no snapshot yet. Created automatically before your first update."));
+                }
                 updateSlotVisuals();
             }
-            p->deleteLater();
         });
         p->start(bin, {QStringLiteral("status-json")});
     }
 
+    void setBusy(bool busy) {
+        m_checkBtn->setEnabled(!busy);
+        if (m_repairBtn) m_repairBtn->setEnabled(!busy);
+        if (busy) {
+            m_applyBtn->setEnabled(false);
+            if (m_rbBtn) m_rbBtn->setEnabled(false);
+            m_cancelBtn->show();
+        } else {
+            m_cancelBtn->hide();
+        }
+    }
+
     void runTool(const QString &bin, const QStringList &args, std::function<void(int, const QString &)> done = nullptr) {
+        if (m_activeProc) return;
+        setBusy(true);
         m_logWrap->show();
         m_log->appendPlainText(QStringLiteral("$ %1 %2").arg(bin, args.join(' ')));
         auto *proc = new QProcess(this);
+        m_activeProc = proc;
         proc->setProcessChannelMode(QProcess::MergedChannels);
         auto *acc = new QString();
         connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc, acc]() {
             QString chunk = QString::fromUtf8(proc->readAllStandardOutput());
             acc->append(chunk);
-            m_log->appendPlainText(chunk.trimmed());
+            for (const QString &line : chunk.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+                if (line.startsWith(QLatin1String("PROGRESS:"))) {
+                    const QStringList parts = line.split(QLatin1Char(':'));
+                    if (parts.size() >= 3)
+                        m_subline->setText(parts.mid(2).join(QLatin1Char(':')).trimmed());
+                } else {
+                    m_log->appendPlainText(line);
+                }
+            }
         });
-        connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [proc, acc, done](int code, QProcess::ExitStatus) {
-            if (done) done(code, *acc);
+        connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, proc, acc, done](int code, QProcess::ExitStatus es) {
+            m_activeProc = nullptr;
+            setBusy(false);
+            const QString out = *acc;
             delete acc;
             proc->deleteLater();
+            if (es == QProcess::CrashExit) {
+                m_headline->setText(QStringLiteral("Operation cancelled"));
+                refreshStatus();
+                return;
+            }
+            if (done) done(code, out);
         });
         proc->start(bin, args);
     }
 
     void checkUpdates() {
-        if (Velqi::Platform::instance().isStandaloneApk()) {
-            if (!Velqi::Platform::instance().openAndroidAppSettings("updates"))
-                m_headline->setText("Open Updates in Android app settings");
-            return;
-        }
-        m_headline->setText("Checking for updates…");
+        m_apkBtn->hide();
+        m_headline->setText(QStringLiteral("Checking for updates…"));
         const bool android = Velqi::Platform::instance().isAndroid();
         const QString bin = android ? QStringLiteral("velqi-android-update") : QStringLiteral("velqi-sysupdate");
         runTool(bin, {QStringLiteral("check")}, [this, android](int code, const QString &out) {
-            if (code == 0 && out.contains(QStringLiteral("UPDATE_AVAILABLE"))) {
-                m_headline->setText(android ? QStringLiteral("Velqi Desktop update available") : QStringLiteral("System update available"));
+            QString avail, apkNote;
+            for (const QString &line : out.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+                if (line.startsWith(QLatin1String("UPDATE_AVAILABLE="))) avail = line.mid(17).trimmed();
+                else if (line.startsWith(QLatin1String("APK_UPDATE_AVAILABLE="))) apkNote = line.mid(21).trimmed();
+            }
+            if (code == 0 && !avail.isEmpty()) {
+                m_headline->setText(android
+                    ? QStringLiteral("Velqi Desktop %1 available").arg(avail)
+                    : QStringLiteral("System update %1 available").arg(avail));
                 m_applyBtn->setEnabled(true);
             } else if (code != 0) {
-                m_headline->setText("Check failed · see details below");
+                m_headline->setText(QStringLiteral("Check failed · see details below"));
                 m_applyBtn->setEnabled(false);
-            } else if (code == 0) {
+            } else {
                 m_headline->setText(android ? QStringLiteral("Velqi Desktop is up to date") : QStringLiteral("Velqi OS is up to date"));
                 m_applyBtn->setEnabled(false);
+            }
+            if (!apkNote.isEmpty() && Velqi::Platform::instance().isStandaloneApk()) {
+                m_apkBtn->setText(QStringLiteral("Update Android App (%1)").arg(apkNote));
+                m_apkBtn->show();
             }
             refreshStatus();
         });
@@ -309,32 +392,57 @@ private:
         runTool(bin, {QStringLiteral("apply")}, [this, android](int code, const QString &) {
             if (code == 0) m_headline->setText(android ? QStringLiteral("Update installed — restart Velqi Desktop")
                                                        : QStringLiteral("Update ready — restart to apply"));
+            else m_headline->setText(QStringLiteral("Update failed · see details below"));
+            refreshStatus();
+        });
+    }
+
+    void repairInstallation() {
+        runTool(QStringLiteral("velqi-android-update"), {QStringLiteral("repair")}, [this](int code, const QString &out) {
+            if (code == 0) {
+                m_headline->setText(out.contains(QStringLiteral("REPAIRED_VERSION="))
+                    ? QStringLiteral("Installation repaired — restart Velqi Desktop")
+                    : QStringLiteral("Installation integrity verified"));
+            } else {
+                m_headline->setText(QStringLiteral("Verification / repair failed · see details below"));
+            }
             refreshStatus();
         });
     }
 
     void upgradeApps() {
-        runTool(QStringLiteral("velqi-pkg"), {QStringLiteral("upgrade")});
+        runTool(QStringLiteral("velqi-pkg"), {QStringLiteral("upgrade")}, [this](int, const QString &) {
+            refreshStatus();
+        });
     }
 
     void rollbackSlot() {
         const bool android = Velqi::Platform::instance().isAndroid();
         if (QMessageBox::question(this, android ? QStringLiteral("Userspace Rollback") : QStringLiteral("System Recovery"),
-                                  android ? QStringLiteral("Restore the previous Velqi Desktop snapshot from ~/.local/share/velqi/backups/?")
+                                  android ? QStringLiteral("Restore the previous verified Velqi Desktop snapshot? Personal files will be preserved.")
                                           : QStringLiteral("Switch default startup back to the previous system version?")) != QMessageBox::Yes)
             return;
         const QString bin = android ? QStringLiteral("velqi-android-update") : QStringLiteral("velqi-sysupdate");
         runTool(bin, {QStringLiteral("rollback")}, [this, android](int code, const QString &) {
             if (code == 0) m_headline->setText(android ? QStringLiteral("Snapshot restored — restart Velqi Desktop")
                                                        : QStringLiteral("Rollback prepared — restart to switch"));
+            else m_headline->setText(QStringLiteral("Rollback failed · see details below"));
             refreshStatus();
         });
     }
 
     QString m_activeSlot = QStringLiteral("slot_a");
+    QProcess *m_activeProc = nullptr;
     QLabel *m_headline = nullptr;
     QLabel *m_subline = nullptr;
+    Velqi::Button *m_checkBtn = nullptr;
     Velqi::Button *m_applyBtn = nullptr;
+    Velqi::Button *m_cancelBtn = nullptr;
+    Velqi::Button *m_apkBtn = nullptr;
+    Velqi::PreferenceRow *m_repairRow = nullptr;
+    Velqi::Button *m_repairBtn = nullptr;
+    Velqi::PreferenceRow *m_rbRow = nullptr;
+    Velqi::Button *m_rbBtn = nullptr;
     Velqi::Surface *m_slotACard = nullptr;
     Velqi::Surface *m_slotBCard = nullptr;
     Velqi::Chip *m_slotAChip = nullptr;

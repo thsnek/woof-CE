@@ -233,23 +233,27 @@ class VelqiPrefs(private val context: Context) {
     }
 
     /**
-     * Computes target X11 desktop dimensions from Android viewport size + scale preference.
-     * Aligns width and height to even pixels and bounds them to readable Velqi dimensions.
+     * Computes target X11 desktop dimensions from the non-IME Android viewport size + scale preference.
+     * Targets comfortable phone home-screen proportions (~480-540 logical px wide on portrait phones,
+     * ~1020-1180 logical px wide in landscape) while preserving exact aspect ratio (zero black bars).
      */
     fun computeDesktopDimensions(viewportW: Int, viewportH: Int, density: Float): Pair<Int, Int> {
         if (viewportW <= 0 || viewportH <= 0) return 1280 to 800
         val snap = snapshot()
-        // A single aspect-preserving scale avoids stretching the shelf on IME resize.
-        val divisor = if (snap.autoScale) (density / 2f).coerceIn(1f, 1.65f)
-            else (snap.manualScalePercent / 100f).coerceIn(.65f, 3.2f)
+        val baseDivisor = (density * 0.78f).coerceIn(1.0f, 2.35f)
+        val divisor = if (snap.autoScale) {
+            baseDivisor
+        } else {
+            (baseDivisor * (snap.manualScalePercent / 100f)).coerceIn(0.85f, 3.2f)
+        }
         return scaledViewport(viewportW, viewportH, divisor)
     }
 
     companion object {
         const val DEFAULT_MANIFEST_URL =
-            "https://updates.velqios.dev/v1/stable.json"
-        const val FALLBACK_MANIFEST_URL =
             "https://velqios.dev/v1/stable.json"
+        const val FALLBACK_MANIFEST_URL =
+            "https://raw.githubusercontent.com/thsnek/velqios/velqi-updates/v1/stable.json"
 
         private const val KEY_SETUP_COMPLETED = "setup_completed"
         private const val KEY_RUNTIME_VERSION = "runtime_version"
@@ -274,9 +278,29 @@ class VelqiPrefs(private val context: Context) {
     }
 }
 
-internal fun scaledViewport(viewportW:Int, viewportH:Int, divisor:Float):Pair<Int,Int> {
-        val factor = maxOf(1f / divisor, 640f / viewportW, 420f / viewportH)
-            .coerceAtMost(4096f / maxOf(viewportW, viewportH))
-        fun even(v: Int) = (v * factor).toInt().coerceIn(320, 4096) and 1.inv()
-        return even(viewportW) to even(viewportH)
+internal fun scaledViewport(viewportW: Int, viewportH: Int, divisor: Float): Pair<Int, Int> {
+    if (viewportW <= 0 || viewportH <= 0) return 1280 to 800
+    val safeDiv = divisor.coerceIn(0.65f, 3.2f)
+    val minSide = minOf(viewportW, viewportH).toFloat()
+    val maxSide = maxOf(viewportW, viewportH).toFloat()
+    // Keep exact viewport aspect ratio; ensure shortest side is readable (>= 420px) and longest <= 2560px.
+    val factor = (1f / safeDiv)
+        .coerceAtLeast(420f / minSide)
+        .coerceAtMost(2560f / maxSide)
+    fun even(v: Int) = (v * factor).toInt().coerceIn(320, 2560) and 1.inv()
+    return even(viewportW) to even(viewportH)
+}
+
+internal fun computeImePanY(
+    surfaceHeight: Int,
+    imeBottomPx: Int,
+    toolbarHeightPx: Int,
+    lastTouchSurfaceY: Float
+): Float {
+    if (imeBottomPx <= 0 || surfaceHeight <= 0) return 0f
+    val visibleBottom = (surfaceHeight - imeBottomPx - toolbarHeightPx).coerceAtLeast(120)
+    val margin = 72
+    if (lastTouchSurfaceY <= visibleBottom - margin) return 0f
+    return (lastTouchSurfaceY - (visibleBottom - margin))
+        .coerceIn(0f, imeBottomPx.toFloat())
 }

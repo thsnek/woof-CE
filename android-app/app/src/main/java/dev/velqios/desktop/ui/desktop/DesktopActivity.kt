@@ -200,11 +200,35 @@ class DesktopActivity : ComponentActivity() {
         }
     }
 
-    private fun toggleSoftKeyboard() {
+    private var lastTouchSurfaceY: Float = 0f
+    private var lastDesktopW: Int = 0
+    private var lastDesktopH: Int = 0
+    private var imeWasOpen: Boolean = false
+
+    private fun showSoftKeyboard() {
         val view = surfaceView ?: return
+        view.imeActive = true
         view.requestFocus()
         val imm = getSystemService(InputMethodManager::class.java) ?: return
-        imm.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0)
+        imm.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    private fun hideSoftKeyboard() {
+        val view = surfaceView ?: return
+        view.imeActive = false
+        val imm = getSystemService(InputMethodManager::class.java)
+        imm?.hideSoftInputFromWindow(view.windowToken, 0)
+        view.clearFocus()
+        view.translationY = 0f
+    }
+
+    private fun toggleSoftKeyboard() {
+        val view = surfaceView ?: return
+        if (view.imeActive || imeWasOpen) {
+            hideSoftKeyboard()
+        } else {
+            showSoftKeyboard()
+        }
     }
 
     private fun sendKeyWithStickyModifiers(keysym: Int) {
@@ -226,7 +250,7 @@ class DesktopActivity : ComponentActivity() {
     private fun scheduleViewport(w: Int, h: Int) {
         resizeTask?.let { window.decorView.removeCallbacks(it) }
         resizeTask = Runnable { handleViewportMeasured(w, h) }.also {
-            window.decorView.postDelayed(it, 120)
+            window.decorView.postDelayed(it, 90)
         }
     }
 
@@ -234,6 +258,11 @@ class DesktopActivity : ComponentActivity() {
         if (w <= 0 || h <= 0) return
         val density = resources.displayMetrics.density
         val (targetW, targetH) = prefs.computeDesktopDimensions(w, h, density)
+        if (targetW == lastDesktopW && targetH == lastDesktopH && SessionManager.state.value.displayConnected) {
+            return
+        }
+        lastDesktopW = targetW
+        lastDesktopH = targetH
         SessionManager.startOrResume(targetW, targetH)
     }
 
@@ -242,6 +271,36 @@ class DesktopActivity : ComponentActivity() {
         val sessionState by SessionManager.state.collectAsState()
         val logs by SessionManager.logText.collectAsState()
         var showLogs by remember { mutableStateOf(false) }
+
+        val composeDensity = androidx.compose.ui.platform.LocalDensity.current
+        val imeBottomPx = WindowInsets.ime.getBottom(composeDensity)
+        val toolbarHeightPx = with(composeDensity) {
+            (if (toolbarVisibleState.value && toolbarExpandedState.value) 44.dp else 0.dp).roundToPx()
+        }
+
+        // Smoothly pan canvas only while keyboard covers focused point; NEVER resize X11 desktop on IME open/close.
+        LaunchedEffect(imeBottomPx, toolbarHeightPx) {
+            val view = surfaceView
+            if (imeBottomPx > 0) {
+                imeWasOpen = true
+                if (view != null) {
+                    val panY = dev.velqios.desktop.data.computeImePanY(
+                        surfaceHeight = view.height,
+                        imeBottomPx = imeBottomPx,
+                        toolbarHeightPx = toolbarHeightPx,
+                        lastTouchSurfaceY = lastTouchSurfaceY
+                    )
+                    view.translationY = -panY
+                }
+            } else {
+                if (imeWasOpen) {
+                    imeWasOpen = false
+                    view?.imeActive = false
+                    view?.clearFocus()
+                }
+                view?.translationY = 0f
+            }
+        }
 
         LaunchedEffect(Unit) {
             SessionManager.events.collect { ev ->
@@ -265,16 +324,15 @@ class DesktopActivity : ComponentActivity() {
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
                 .then(cutoutModifier)
-                .windowInsetsPadding(WindowInsets.ime)
         ) {
-            Column(Modifier.fillMaxSize()) {
-            // Native SurfaceView receiving zero-copy RGBA_8888 frames from libvelqi_display.so
+            // Native SurfaceView stays at full non-IME viewport size (never shrunk by keyboard or toolbar)
             AndroidView(
-                modifier = Modifier.fillMaxWidth().weight(1f),
+                modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
                     VelqiDesktopSurfaceView(
                         context = ctx,
                         inputHandler = inputHandler,
+                        onTouchSurfaceY = { y -> lastTouchSurfaceY = y },
                         onSendKeysym = { ks, down -> displayBridge.sendKey(ks, down) },
                         onSendKeyTapWithSticky = { ks -> sendKeyWithStickyModifiers(ks) },
                         onSurfaceReady = { holder, w, h ->
@@ -289,7 +347,7 @@ class DesktopActivity : ComponentActivity() {
                 }
             )
 
-            // Collapsible keyboard & input accessory toolbar
+            // Collapsible keyboard & input accessory toolbar floats above IME without resizing SurfaceView
             if (toolbarVisibleState.value && sessionState.displayConnected) {
                 KeyboardAccessoryBar(
                     expanded = toolbarExpandedState.value,
@@ -314,10 +372,10 @@ class DesktopActivity : ComponentActivity() {
                     onOpenAppSettings = {
                         startActivity(Intent(this@DesktopActivity, AppSettingsActivity::class.java))
                     },
-                    modifier = Modifier.align(Alignment.End)
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .windowInsetsPadding(WindowInsets.ime)
                 )
-            }
-
             }
 
             // Clear startup / recovery / error overlay — never leave the user with an unexplained black screen
@@ -420,6 +478,8 @@ class DesktopActivity : ComponentActivity() {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (sessionState.phase == SessionPhase.ERROR || sessionState.phase == SessionPhase.STOPPED) {
                                     Button(onClick = {
+                                        lastDesktopW = 0
+                                        lastDesktopH = 0
                                         val v = surfaceView
                                         handleViewportMeasured(v?.width ?: 1280, v?.height ?: 800)
                                     }) {
@@ -446,11 +506,15 @@ class DesktopActivity : ComponentActivity() {
 private class VelqiDesktopSurfaceView(
     context: Context,
     private val inputHandler: DesktopInputHandler,
+    private val onTouchSurfaceY: (Float) -> Unit,
     private val onSendKeysym: (Int, Boolean) -> Unit,
     private val onSendKeyTapWithSticky: (Int) -> Unit,
     private val onSurfaceReady: (SurfaceHolder, Int, Int) -> Unit,
     private val onSurfaceDestroyed: () -> Unit
 ) : SurfaceView(context), SurfaceHolder.Callback {
+
+    @Volatile
+    var imeActive: Boolean = false
 
     init {
         isFocusable = true
@@ -471,7 +535,9 @@ private class VelqiDesktopSurfaceView(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        requestFocus()
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            onTouchSurfaceY(event.y)
+        }
         return inputHandler.handleTouchEvent(this, event) || super.onTouchEvent(event)
     }
 
@@ -479,7 +545,7 @@ private class VelqiDesktopSurfaceView(
         return inputHandler.handleGenericMotionEvent(this, event) || super.onGenericMotionEvent(event)
     }
 
-    override fun onCheckIsTextEditor(): Boolean = true
+    override fun onCheckIsTextEditor(): Boolean = imeActive
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
         outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS

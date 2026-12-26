@@ -476,64 +476,101 @@ private fun UpdatesSection(
     var progress by remember { mutableStateOf<InstallProgress?>(null) }
     var busy by remember { mutableStateOf(false) }
     var offer by remember { mutableStateOf<VelqiReleaseManifest?>(null) }
+    var activeJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var hasRollback by remember { mutableStateOf(installer.hasRollbackSnapshot()) }
     suspend fun refresh() {
         busy = true
         offer = null
         status = "Checking signed releases…"
+        hasRollback = installer.hasRollbackSnapshot()
         installer.fetchReleaseManifest().onSuccess {
             offer = it
-            status = "APK "+it.apk.version+" · "+DeviceProbe.formatBytes(it.apk.sizeBytes)+"\nRuntime "+it.runtime.version+" · "+DeviceProbe.formatBytes(it.runtime.sizeBytes)+"\n"+it.releaseNotes
-        }.onFailure { status = "Check failed: "+it.message }
+            status = "APK " + it.apk.version + " · " + DeviceProbe.formatBytes(it.apk.sizeBytes) +
+                "\nRuntime " + it.runtime.version + " · " + DeviceProbe.formatBytes(it.runtime.sizeBytes) +
+                "\n" + it.releaseNotes
+        }.onFailure { status = "Check failed: " + it.message }
         busy = false
     }
     androidx.compose.runtime.LaunchedEffect(channel) { refresh() }
     SettingsCard("Software Updates") {
-        Text("Installed APK "+BuildConfig.VERSION_NAME+" · Runtime "+prefs.runtimeVersion.ifBlank { "Not installed" })
-        for (c in listOf("stable","beta","development")) {
-            OutlinedButton(enabled = !busy && c!=channel,onClick={ installer.channel=c; channel=c }) {
-                Text(if(c==channel) "✓ "+c else c)
+        Text("Installed APK " + BuildConfig.VERSION_NAME + " · Runtime " + prefs.runtimeVersion.ifBlank { "Not installed" })
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (c in listOf("stable", "beta", "development")) {
+                OutlinedButton(enabled = !busy && c != channel, onClick = { installer.channel = c; channel = c }) {
+                    Text(if (c == channel) "✓ $c" else c)
+                }
             }
         }
-        val checked = installer.settings.getLong("checked-$channel",0)
-        Text("Last successful check · "+if(checked==0L) "Never" else java.util.Date(checked).toString())
+        val checked = installer.settings.getLong("checked-$channel", 0)
+        Text("Last successful check · " + if (checked == 0L) "Never" else java.util.Date(checked).toString())
         Text(status)
         progress?.let { pr ->
-            if (pr.fraction==0f) LinearProgressIndicator(Modifier.fillMaxWidth()) else LinearProgressIndicator(progress={ pr.fraction.coerceIn(0f,1f) },modifier=Modifier.fillMaxWidth())
-            Text(pr.detail+" "+if(pr.bytesPerSec>0) DeviceProbe.formatBytes(pr.bytesPerSec)+"/s" else "")
+            if (pr.fraction == 0f) LinearProgressIndicator(Modifier.fillMaxWidth()) else LinearProgressIndicator(progress = { pr.fraction.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+            Text(pr.detail + " " + if (pr.bytesPerSec > 0) DeviceProbe.formatBytes(pr.bytesPerSec) + "/s" else "")
         }
-        Button(enabled=!busy,onClick={ scope.launch { refresh() } }) { Text("Check again") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(enabled = !busy, onClick = { activeJob = scope.launch { refresh() } }) { Text("Check again") }
+            if (busy && activeJob != null) {
+                OutlinedButton(onClick = {
+                    activeJob?.cancel()
+                    activeJob = null
+                    busy = false
+                    progress = null
+                    status = "Operation cancelled. No partial changes were applied."
+                }) { Text("Cancel") }
+            }
+        }
         offer?.let { m ->
-            if(m.apk.versionCode>BuildConfig.VERSION_CODE) OutlinedButton(enabled=!busy,onClick={
-                scope.launch {
-                    busy=true
-                    installer.downloadApk(m) { progress=it }.mapCatching { context.startActivity(it) }
-                        .onFailure { status="APK update failed: "+it.message }
-                    progress=null
-                    busy=false
+            if (m.apk.versionCode > BuildConfig.VERSION_CODE) OutlinedButton(enabled = !busy, onClick = {
+                activeJob = scope.launch {
+                    busy = true
+                    installer.downloadApk(m) { progress = it }.mapCatching { context.startActivity(it) }
+                        .onFailure { status = "APK update failed: " + it.message }
+                    progress = null
+                    busy = false
                 }
             }) { Text("Install APK with Android") }
-            if(dev.velqios.desktop.runtime.newerVersion(m.runtime.version,prefs.runtimeVersion)) OutlinedButton(enabled=!busy,onClick={
-                scope.launch {
-                    busy=true
+            if (dev.velqios.desktop.runtime.newerVersion(m.runtime.version, prefs.runtimeVersion)) OutlinedButton(enabled = !busy, onClick = {
+                activeJob = scope.launch {
+                    busy = true
                     SessionManager.stopForMaintenance()
-                    installer.installFromGitHub { progress=it }.onSuccess { status="Runtime installed. Restart desktop."; offer=null; onChanged() }
-                        .onFailure { status="Update failed: "+it.message }
-                    progress=null
-                    busy=false
+                    installer.installFromGitHub { progress = it }.onSuccess {
+                        status = "Runtime installed. Restart desktop."
+                        offer = null
+                        hasRollback = installer.hasRollbackSnapshot()
+                        onChanged()
+                    }.onFailure { status = "Update failed: " + it.message }
+                    progress = null
+                    busy = false
                 }
             }) { Text("Stop desktop and update runtime") }
         }
-        if(installer.hasRollbackSnapshot()) OutlinedButton(enabled=!busy,onClick={
-            scope.launch {
-                busy=true
-                SessionManager.stopForMaintenance()
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { installer.rollbackRuntime() }
-                    .onSuccess { status="Restored runtime. Restart desktop."; onChanged() }
-                    .onFailure { status="Recovery failed: "+it.message }
-                busy=false
+        OutlinedButton(
+            enabled = !busy && hasRollback,
+            onClick = {
+                activeJob = scope.launch {
+                    busy = true
+                    SessionManager.stopForMaintenance()
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { installer.rollbackRuntime() }
+                        .onSuccess {
+                            status = "Restored previous runtime snapshot. Restart desktop."
+                            hasRollback = installer.hasRollbackSnapshot()
+                            onChanged()
+                        }
+                        .onFailure { status = "Recovery failed: " + it.message }
+                    busy = false
+                }
             }
-        }) { Text("Restore previous runtime") }
-        Text(installer.settings.getString("history","").orEmpty())
+        ) { Text("Restore previous runtime") }
+        if (!hasRollback) {
+            Text(
+                "Rollback is unavailable until a snapshot is created automatically before your first runtime update.",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        val hist = installer.settings.getString("history", "").orEmpty()
+        if (hist.isNotBlank()) Text(hist, style = MaterialTheme.typography.labelMedium)
     }
 }
 
@@ -547,39 +584,85 @@ private fun RepairSection(
     val scope = rememberCoroutineScope()
     var issues by remember { mutableStateOf(installer.verifyInstallationIntegrity()) }
     var progress by remember { mutableStateOf<InstallProgress?>(null) }
+    var repairMsg by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var activeJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     SettingsCard("Verify & repair installation") {
         if (issues.isEmpty()) {
-            Text("All core PRoot, X11, and VelqiOS Desktop components are intact.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+            Text("All core PRoot, X11, and VelqiOS Desktop components passed integrity checks.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
         } else {
             issues.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
         }
+        if (repairMsg.isNotBlank()) {
+            Text(repairMsg, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
 
         progress?.let { pr ->
-            if (pr.fraction==0f) LinearProgressIndicator(Modifier.fillMaxWidth()) else LinearProgressIndicator(progress = { pr.fraction.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+            if (pr.fraction == 0f) LinearProgressIndicator(Modifier.fillMaxWidth()) else LinearProgressIndicator(progress = { pr.fraction.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
             Text("${pr.stage.label}: ${pr.detail}", style = MaterialTheme.typography.labelMedium)
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = {
-                prefs.syncLinuxDesktopConfigs()
-                issues = installer.verifyInstallationIntegrity()
-            }) { Text("Verify integrity and sync settings") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(enabled = !busy, onClick = {
+                    prefs.syncLinuxDesktopConfigs()
+                    issues = installer.verifyInstallationIntegrity()
+                    repairMsg = if (issues.isEmpty()) "Integrity verification passed (0 issues)." else "Detected ${issues.size} issue(s). Tap Repair from Signed Release to restore missing or corrupted files."
+                }) { Text("Verify integrity") }
+                if (busy && activeJob != null) {
+                    OutlinedButton(onClick = {
+                        activeJob?.cancel()
+                        activeJob = null
+                        busy = false
+                        progress = null
+                        repairMsg = "Repair cancelled."
+                    }) { Text("Cancel") }
+                }
+            }
+            OutlinedButton(enabled = !busy, onClick = {
+                activeJob = scope.launch {
+                    busy = true
+                    repairMsg = "Stopping desktop and downloading verified release files…"
+                    SessionManager.stopForMaintenance()
+                    installer.repairFromGitHub { progress = it }
+                        .onSuccess {
+                            issues = installer.verifyInstallationIntegrity()
+                            repairMsg = if (issues.isEmpty()) "Repair complete! All core components verified intact. Personal files in /root were preserved."
+                            else "Repair finished but ${issues.size} issue(s) remain."
+                        }
+                        .onFailure {
+                            issues = installer.verifyInstallationIntegrity()
+                            repairMsg = "Repair failed: ${it.message}"
+                        }
+                    progress = null
+                    busy = false
+                }
+            }) { Text("Repair from Signed Release") }
             if (!RuntimePaths(context).isRuntimeInstalled()) {
-                OutlinedButton(onClick = {
+                OutlinedButton(enabled = !busy, onClick = {
                     onPickLocalRuntime { uri ->
-                        scope.launch {
+                        activeJob = scope.launch {
+                            busy = true
                             SessionManager.stopForMaintenance()
                             installer.installFromLocalUri(uri) { progress = it }
-                                .onSuccess { issues = installer.verifyInstallationIntegrity() }
-                                .onFailure { issues = listOf(it.message.orEmpty()) }
+                                .onSuccess {
+                                    issues = installer.verifyInstallationIntegrity()
+                                    repairMsg = "Local runtime archive installed."
+                                }
+                                .onFailure {
+                                    issues = listOf(it.message.orEmpty())
+                                    repairMsg = "Local install failed: ${it.message}"
+                                }
+                            progress = null
+                            busy = false
                         }
                     }
                 }) { Text("Install local runtime archive") }
             }
         }
         Text(
-            "Use Software Updates for signed runtime updates and snapshot recovery. Local archives are for fresh installations.",
+            "Repair re-downloads cryptographically verified release assets and never modifies personal files in /root.",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

@@ -219,7 +219,8 @@ public:
     explicit NavItem(const QString &iconName, const QString &label, QWidget *parent = nullptr);
     void setSelected(bool selected);
     bool isSelected() const { return m_selected; }
-    QSize sizeHint() const override { return QSize(200, 36); }
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override;
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -227,6 +228,7 @@ protected:
     void leaveEvent(QEvent *event) override;
 
 private:
+    void syncMetrics();
     QString m_iconName;
     bool m_selected = false;
     bool m_hovered = false;

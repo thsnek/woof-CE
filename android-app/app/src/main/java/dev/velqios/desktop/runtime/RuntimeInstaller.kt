@@ -101,10 +101,16 @@ class RuntimeInstaller(
         paths.installStateFile.writeText(obj.toString(2))
     }
 
-    suspend fun fetchReleaseManifest(): Result<VelqiReleaseManifest> = withContext(Dispatchers.IO) {
+    suspend fun fetchReleaseManifest(forceFullRuntime: Boolean = false): Result<VelqiReleaseManifest> = withContext(Dispatchers.IO) {
         val selected = channel
-        val urls = listOf("https://updates.velqios.dev","https://velqios.dev","https://raw.githubusercontent.com/thsnek/velqios/velqi-updates").map { "$it/v1/$selected.json" }
+        val urls = listOf(
+            "https://velqios.dev/v1/$selected.json",
+            "https://raw.githubusercontent.com/thsnek/velqios/velqi-updates/v1/$selected.json",
+            "https://github.com/thsnek/velqios/releases/latest/download/velqi-android-$selected.json",
+            "https://github.com/thsnek/velqios/releases/download/android-v0.2.2/velqi-android-$selected.json"
+        )
         var lastError: Throwable? = null
+        val useIncremental = !forceFullRuntime && paths.isRuntimeInstalled()
         for (urlStr in urls) {
             runCatching {
                 val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
@@ -119,20 +125,25 @@ class RuntimeInstaller(
                         error("HTTP $code from $urlStr")
                     }
                     val body = conn.inputStream.bufferedReader().use { it.readText() }
-                    return@withContext Result.success(context.readRelease(body, selected, paths.isRuntimeInstalled()).also { settings.edit().putLong("checked-$selected", System.currentTimeMillis()).apply() })
+                    return@withContext Result.success(context.readRelease(body, selected, useIncremental).also { settings.edit().putLong("checked-$selected", System.currentTimeMillis()).apply() })
                 } finally {
                     conn.disconnect()
                 }
             }.onFailure { lastError = it }
         }
-        Result.failure(lastError ?: IllegalStateException("Unable to fetch GitHub Releases manifest"))
+        Result.failure(lastError ?: IllegalStateException("Unable to fetch signed release metadata"))
     }
 
     /**
-     * Full resumable online installation from GitHub Releases.
+     * Full resumable online installation or verified repair from GitHub Releases.
      * Resumes partial downloads with HTTP Range and rechecks integrity on every retry.
      */
+    suspend fun repairFromGitHub(
+        onProgress: (InstallProgress) -> Unit
+    ): Result<Unit> = installFromGitHub(forceRepair = true, onProgress = onProgress)
+
     suspend fun installFromGitHub(
+        forceRepair: Boolean = false,
         onProgress: (InstallProgress) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
         synchronized(SessionManager) {
@@ -143,9 +154,10 @@ class RuntimeInstaller(
         paths.ensureBaseDirs()
         var currentStage = InstallStage.FETCHING_MANIFEST
         try {
+            val missingBase = !File(paths.rootfsDir, "bin/sh").exists() || !File(paths.rootfsDir, "usr/bin/Xtigervnc").exists()
             onProgress(InstallProgress(InstallStage.FETCHING_MANIFEST, "Checking the signed release channel…", 0f))
-            val manifest = fetchReleaseManifest().getOrElse { err ->
-                val msg = "Could not load release manifest from GitHub Releases (${err.message}). " +
+            val manifest = fetchReleaseManifest(forceFullRuntime = forceRepair && missingBase).getOrElse { err ->
+                val msg = "Could not load signed release metadata (${err.message}). " +
                     "You can retry or import a local velqi-android-runtime-*.tar.gz file."
                 onProgress(
                     InstallProgress(
@@ -159,7 +171,9 @@ class RuntimeInstaller(
             }
 
             val archiveFile = File(paths.downloadDir, manifest.runtime.filename)
-            check(newerVersion(manifest.runtime.version,prefs.runtimeVersion)) { "No newer runtime" }
+            if (!forceRepair) {
+                check(newerVersion(manifest.runtime.version, prefs.runtimeVersion)) { "No newer runtime" }
+            }
             run {
                 currentStage = InstallStage.DOWNLOADING
                 downloadWithResume(manifest.runtime.url, archiveFile, manifest.runtime.sizeBytes, onProgress)
@@ -570,25 +584,53 @@ class RuntimeInstaller(
         }
     }
 
+    private fun isValidElf(file: File): Boolean {
+        if (!file.isFile || file.length() < 16L) return false
+        return runCatching {
+            val magic = ByteArray(4)
+            FileInputStream(file).use { it.read(magic) == 4 } &&
+                magic[0] == 0x7f.toByte() && magic[1] == 'E'.code.toByte() &&
+                magic[2] == 'L'.code.toByte() && magic[3] == 'F'.code.toByte()
+        }.getOrDefault(false)
+    }
+
     fun verifyInstallationIntegrity(): List<String> {
         val issues = mutableListOf<String>()
         if (!paths.prootBinary.canExecute()) issues += "Bundled ARM64 PRoot engine (libproot.so) missing or non-executable"
         if (!paths.prootLoaderBinary.exists()) issues += "Bundled PRoot loader (libproot-loader.so) missing"
-        if (!paths.rootfsDir.isDirectory) issues += "Linux runtime rootfs directory missing"
-        val required = listOf(
-            "bin/sh",
+        if (!paths.rootfsDir.isDirectory) {
+            issues += "Linux runtime rootfs directory missing"
+            return issues
+        }
+        val requiredScripts = listOf("bin/sh", "usr/bin/velqi-apk-session", "etc/velqi/version")
+        for (rel in requiredScripts) {
+            val f = File(paths.rootfsDir, rel)
+            if (!f.exists() || f.length() == 0L) {
+                issues += "Missing or empty runtime file: /$rel"
+            }
+        }
+        val requiredElf = listOf(
             "usr/bin/Xtigervnc",
             "usr/bin/openbox",
             "usr/bin/velqi-shell",
             "usr/bin/velqi-settings",
             "usr/bin/velqi-files",
             "usr/bin/velqi-terminal",
-            "usr/bin/velqi-apk-session"
+            "usr/bin/velqi-store",
+            "usr/bin/velqi-updates"
         )
-        for (rel in required) {
-            if (!File(paths.rootfsDir, rel).exists()) {
+        for (rel in requiredElf) {
+            val f = File(paths.rootfsDir, rel)
+            if (!f.exists()) {
                 issues += "Missing runtime component: /$rel"
+            } else if (!isValidElf(f)) {
+                issues += "Corrupted runtime binary: /$rel"
             }
+        }
+        val libA = File(paths.rootfsDir, "usr/lib/libvelqi.so")
+        val libB = File(paths.rootfsDir, "usr/lib/aarch64-linux-gnu/libvelqi.so")
+        if (!isValidElf(libA) && !isValidElf(libB)) {
+            issues += "Missing or corrupted shared library: libvelqi.so"
         }
         return issues
     }

@@ -88,10 +88,11 @@ QWidget *makePageTitle(const QString &title, const QString &subtitle, QWidget *p
     return w;
 }
 
-SettingsWindow::SettingsWindow(const QString &initialPage)
-    : Velqi::Window(QStringLiteral("Settings"), QStringLiteral("settings"), QSize(960, 640)) {
+SettingsWindow::SettingsWindow(const QString &initialPage, bool startInNav)
+    : Velqi::Window(QStringLiteral("Settings"), QStringLiteral("settings"), QSize(980, 640)),
+      m_startInNav(startInNav) {
     m_menuBtn = new Velqi::IconButton(QStringLiteral("list"), 32, 16, Velqi::IconButton::Standard, this);
-    m_menuBtn->setToolTip(QStringLiteral("Toggle categories"));
+    m_menuBtn->setToolTip(QStringLiteral("All settings categories"));
     m_menuBtn->hide();
     headerExtraLayout()->addWidget(m_menuBtn);
     headerExtraLayout()->addStretch(1);
@@ -100,9 +101,8 @@ SettingsWindow::SettingsWindow(const QString &initialPage)
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
 
-    // Searchable left navigation rail (collapses cleanly on portrait phones)
+    // Searchable left navigation rail (dynamically sized on wide screens; full-width mobile pane on narrow screens)
     m_navHost = new QWidget(contentWidget());
-    m_navHost->setFixedWidth(220);
     auto *navOuter = new QVBoxLayout(m_navHost);
     navOuter->setContentsMargins(10, 10, 10, 10);
     navOuter->setSpacing(8);
@@ -130,27 +130,53 @@ SettingsWindow::SettingsWindow(const QString &initialPage)
     div->setFixedWidth(1);
     m_navDiv = div;
 
-    m_stack = new QStackedWidget(contentWidget());
+    // Detail pane with mobile-friendly compact category return bar
+    m_detailHost = new QWidget(contentWidget());
+    auto *detailCol = new QVBoxLayout(m_detailHost);
+    detailCol->setContentsMargins(0, 0, 0, 0);
+    detailCol->setSpacing(0);
+
+    m_compactBar = new QWidget(m_detailHost);
+    auto *cbl = new QHBoxLayout(m_compactBar);
+    cbl->setContentsMargins(12, 8, 12, 8);
+    cbl->setSpacing(8);
+    m_compactBackBtn = new Velqi::Button(QStringLiteral("‹ Categories"), Velqi::Button::Tonal, m_compactBar);
+    m_compactBackBtn->setMinimumHeight(34);
+    m_compactTitle = new QLabel(QStringLiteral("Settings"), m_compactBar);
+    m_compactTitle->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::TitleMedium));
+    cbl->addWidget(m_compactBackBtn);
+    cbl->addWidget(m_compactTitle, 1);
+    m_compactBar->hide();
+
+    m_stack = new QStackedWidget(m_detailHost);
+    detailCol->addWidget(m_compactBar);
+    detailCol->addWidget(m_stack, 1);
 
     root->addWidget(m_navHost);
     root->addWidget(m_navDiv);
-    root->addWidget(m_stack, 1);
+    root->addWidget(m_detailHost, 1);
 
     connect(m_menuBtn, &QAbstractButton::clicked, this, [this]() {
-        const bool showNav = !m_navHost->isVisible();
-        m_navHost->setVisible(showNav);
-        m_navDiv->setVisible(showNav);
-        if (isCompactLayout())
-            m_stack->setVisible(!showNav);
+        if (isNarrowMode()) {
+            m_compactShowingNav = !m_compactShowingNav;
+            updateResponsiveLayout();
+        }
     });
+    connect(m_compactBackBtn, &QAbstractButton::clicked, this, &SettingsWindow::showCategoryList);
 
     auto paintChrome = [this]() {
         const auto &p = Velqi::Theme::instance().palette();
         m_navHost->setStyleSheet(QStringLiteral("background: %1;").arg(p.surfaceContainerLow.name()));
         m_navDiv->setStyleSheet(QStringLiteral("background: %1;").arg(p.outlineVariant.name()));
+        m_compactBar->setStyleSheet(QStringLiteral("background: %1; border-bottom: 1px solid %2;")
+                                        .arg(p.surfaceContainerLow.name(), p.outlineVariant.name()));
+        m_compactTitle->setStyleSheet(QStringLiteral("color: %1; background: transparent; border: none;").arg(p.onSurface.name()));
+        updateResponsiveLayout();
     };
     connect(&Velqi::Theme::instance(), &Velqi::Theme::changed, this, paintChrome);
-    paintChrome();
+    connect(&Velqi::Platform::instance(), &Velqi::Platform::inputModeChanged, this, [this](Velqi::InputMode) {
+        updateResponsiveLayout();
+    });
 
     if (Velqi::Platform::instance().isAndroid()) {
         // Android / Termux:X11 Settings — zero fake PC hardware/kernel toggles!
@@ -190,22 +216,68 @@ SettingsWindow::SettingsWindow(const QString &initialPage)
         addCategory(QStringLiteral("about"),         QStringLiteral("info"),          QStringLiteral("About"),              QStringLiteral("version kernel cpu ram gpu motherboard bios uefi uptime copy"), [this]() { return buildAboutPage(); });
     }
 
+    paintChrome();
     const QString defPage = Velqi::Platform::instance().isAndroid() ? QStringLiteral("input-mode") : QStringLiteral("appearance");
     openPage(initialPage.isEmpty() ? defPage : initialPage);
+    if (m_startInNav) {
+        m_compactShowingNav = true;
+    }
+    updateResponsiveLayout();
 }
 
-void SettingsWindow::onResponsiveChanged(bool compact) {
-    m_menuBtn->setVisible(compact);
-    if (compact) {
-        m_navHost->setFixedWidth(qMax(240, width() - 12));
-        m_navHost->hide();
+int SettingsWindow::computeNavWidth() const {
+    const QFontMetrics fm(Velqi::Theme::instance().font(Velqi::TypeRole::LabelLarge));
+    int maxTextW = 0;
+    for (const auto &p : m_pages) {
+        maxTextW = qMax(maxTextW, fm.horizontalAdvance(p.label));
+    }
+    // 40px left icon+gap + 18px right item padding + 20px container margins + 18px scrollbar + 10px breathing room
+    const int ideal = maxTextW + 106;
+    return qBound(256, ideal, 330);
+}
+
+bool SettingsWindow::isNarrowMode() const {
+    // Switch to full-width single-pane mobile navigation whenever side-by-side rail + content would feel cramped
+    return width() < (computeNavWidth() + 480);
+}
+
+void SettingsWindow::updateResponsiveLayout() {
+    const bool narrow = isNarrowMode();
+    m_menuBtn->setVisible(narrow);
+    m_compactBar->setVisible(narrow && !m_compactShowingNav);
+    if (narrow) {
+        m_navHost->setMinimumWidth(0);
+        m_navHost->setMaximumWidth(QWIDGETSIZE_MAX);
+        m_navHost->setVisible(m_compactShowingNav);
         m_navDiv->hide();
-        m_stack->show();
+        m_detailHost->setVisible(!m_compactShowingNav);
     } else {
-        m_navHost->setFixedWidth(220);
+        const int navW = computeNavWidth();
+        m_navHost->setFixedWidth(navW);
         m_navHost->show();
         m_navDiv->show();
-        m_stack->show();
+        m_detailHost->show();
+    }
+}
+
+void SettingsWindow::onResponsiveChanged(bool) {
+    updateResponsiveLayout();
+}
+
+void SettingsWindow::resizeEvent(QResizeEvent *e) {
+    Velqi::Window::resizeEvent(e);
+    updateResponsiveLayout();
+}
+
+void SettingsWindow::showEvent(QShowEvent *e) {
+    Velqi::Window::showEvent(e);
+    updateResponsiveLayout();
+}
+
+void SettingsWindow::showCategoryList() {
+    if (isNarrowMode()) {
+        m_compactShowingNav = true;
+        updateResponsiveLayout();
     }
 }
 
@@ -233,6 +305,7 @@ void SettingsWindow::addCategory(const QString &id, const QString &icon, const Q
 void SettingsWindow::openPage(const QString &id) {
     const QString key = id.toLower();
     const int idx = m_pageIndex.value(key, 0);
+    m_currentPageIdx = idx;
     if (idx >= 0 && idx < m_pages.size() && !m_pages[idx].built && m_pages[idx].builder) {
         QWidget *realPage = m_pages[idx].builder();
         QWidget *old = m_pages[idx].widget;
@@ -245,10 +318,11 @@ void SettingsWindow::openPage(const QString &id) {
     m_stack->setCurrentIndex(idx);
     for (int i = 0; i < m_pages.size(); ++i)
         m_pages[i].nav->setSelected(i == idx);
-    if (isCompactLayout()) {
-        m_navHost->hide();
-        m_navDiv->hide();
-        m_stack->show();
+    if (idx >= 0 && idx < m_pages.size() && m_compactTitle)
+        m_compactTitle->setText(m_pages[idx].label);
+    if (isNarrowMode()) {
+        m_compactShowingNav = false;
+        updateResponsiveLayout();
     }
 }
 
@@ -267,11 +341,15 @@ int main(int argc, char **argv) {
     Velqi::Theme::instance().applyToApplication();
 
     QString page;
+    bool startInNav = false;
     for (int i = 1; i < argc; ++i) {
-        if (QString::fromUtf8(argv[i]) == QLatin1String("--page") && i + 1 < argc)
+        const QString arg = QString::fromUtf8(argv[i]);
+        if (arg == QLatin1String("--page") && i + 1 < argc)
             page = QString::fromUtf8(argv[++i]);
+        else if (arg == QLatin1String("--categories") || arg == QLatin1String("--nav"))
+            startInNav = true;
     }
-    VelqiSettings::SettingsWindow win(page);
+    VelqiSettings::SettingsWindow win(page, startInNav);
     win.show();
     return app.exec();
 }
