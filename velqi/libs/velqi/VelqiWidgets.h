@@ -157,6 +157,8 @@ protected:
 private:
     void applyTheme();
     QString m_iconName;
+    void resizeEvent(QResizeEvent *event) override;
+    void reflow();
     GroupPos m_pos;
     bool m_clickable = false;
     bool m_hovered = false;

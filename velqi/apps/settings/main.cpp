@@ -1,3 +1,4 @@
+#include "VelqiMotion.h"
 #include "SettingsWindow.h"
 #include "VelqiPlatform.h"
 
@@ -72,6 +73,7 @@ QWidget *makePageTitle(const QString &title, const QString &subtitle, QWidget *p
     l->setContentsMargins(0, 0, 0, 6);
     l->setSpacing(2);
     auto *t = new QLabel(title, w);
+    t->setWordWrap(true);
     t->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::HeadlineMedium));
     auto *s = new QLabel(subtitle, w);
     s->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::LabelMedium));
@@ -140,8 +142,8 @@ SettingsWindow::SettingsWindow(const QString &initialPage, bool startInNav)
     auto *cbl = new QHBoxLayout(m_compactBar);
     cbl->setContentsMargins(12, 8, 12, 8);
     cbl->setSpacing(8);
-    m_compactBackBtn = new Velqi::Button(QStringLiteral("‹ Categories"), Velqi::Button::Tonal, m_compactBar);
-    m_compactBackBtn->setMinimumHeight(34);
+    m_compactBackBtn = new Velqi::IconButton("back",40,19,Velqi::IconButton::Standard,m_compactBar);
+    m_compactBackBtn->setAccessibleName("All settings");
     m_compactTitle = new QLabel(QStringLiteral("Settings"), m_compactBar);
     m_compactTitle->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::TitleMedium));
     cbl->addWidget(m_compactBackBtn);
@@ -243,7 +245,7 @@ bool SettingsWindow::isNarrowMode() const {
 
 void SettingsWindow::updateResponsiveLayout() {
     const bool narrow = isNarrowMode();
-    m_menuBtn->setVisible(narrow);
+    m_menuBtn->hide();
     m_compactBar->setVisible(narrow && !m_compactShowingNav);
     if (narrow) {
         m_navHost->setMinimumWidth(0);
@@ -287,6 +289,15 @@ void SettingsWindow::addCategory(const QString &id, const QString &icon, const Q
     const int idx = m_stack->addWidget(placeholder);
     auto *nav = new Velqi::NavItem(icon, label, m_navSearch->parentWidget());
     connect(nav, &QAbstractButton::clicked, this, [this, id]() { openPage(id); });
+    const QString group = id=="touch" || m_pages.isEmpty() ? "Device" :
+        id=="apps" ? "Apps and power" : id=="accessibility" ? "System" : "";
+    if(!group.isEmpty()){
+        auto *section=new QLabel(group);
+        section->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::LabelLarge));
+        section->setContentsMargins(12,8,0,5);
+        section->setObjectName("categorySection");
+        m_navLayout->addWidget(section);
+    }
     m_navLayout->addWidget(nav);
 
     PageDef def;
@@ -316,6 +327,7 @@ void SettingsWindow::openPage(const QString &id) {
         m_pages[idx].built = true;
     }
     m_stack->setCurrentIndex(idx);
+    if(isVisible() && m_stack->currentWidget()) Velqi::Motion::enter(m_stack->currentWidget(),QPoint(8,0));
     for (int i = 0; i < m_pages.size(); ++i)
         m_pages[i].nav->setSelected(i == idx);
     if (idx >= 0 && idx < m_pages.size() && m_compactTitle)
@@ -328,9 +340,21 @@ void SettingsWindow::openPage(const QString &id) {
 
 void SettingsWindow::filterNav(const QString &query) {
     const QString q = query.trimmed().toLower();
+    int matches=0;
+    for(auto *section:m_navHost->findChildren<QLabel*>("categorySection")) section->setVisible(q.isEmpty());
     for (const auto &p : m_pages) {
-        p.nav->setVisible(q.isEmpty() || p.keywords.contains(q));
+        const bool hit=q.isEmpty() || p.keywords.contains(q);
+        p.nav->setVisible(hit);
+        if(hit) ++matches;
     }
+    auto *empty=m_navHost->findChild<QLabel*>("noCategory");
+    if(!empty){
+        empty=new QLabel("No matching settings");
+        empty->setObjectName("noCategory");
+        empty->setAlignment(Qt::AlignCenter);
+        m_navLayout->addWidget(empty);
+    }
+    empty->setVisible(matches==0);
 }
 
 } // namespace VelqiSettings

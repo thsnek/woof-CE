@@ -14,6 +14,111 @@
 #include <array>
 #include <cmath>
 
+#include "VelqiDesign.h"
+#include <QStyleOption>
+#include <QProxyStyle>
+#include <QPainter>
+#include <QComboBox>
+#include <QMenu>
+#include <QLabel>
+#include <QPropertyAnimation>
+#include <QAbstractItemView>
+#include <QScreen>
+
+namespace Velqi {
+// Use the style's own hit rectangles so painted thumbs and interactive regions agree.
+class DesktopStyle final : public QProxyStyle {
+public:
+    DesktopStyle():QProxyStyle("Fusion") {}
+    int pixelMetric(PixelMetric m,const QStyleOption *o,const QWidget *w) const override {
+        if(m==PM_IndicatorWidth || m==PM_IndicatorHeight || m==PM_ExclusiveIndicatorWidth || m==PM_ExclusiveIndicatorHeight)
+            return Design::indicator;
+        return QProxyStyle::pixelMetric(m,o,w);
+    }
+    void drawPrimitive(PrimitiveElement e,const QStyleOption *o,QPainter *p,const QWidget *w) const override {
+        if(e!=PE_IndicatorCheckBox && e!=PE_IndicatorRadioButton) {
+            QProxyStyle::drawPrimitive(e,o,p,w);
+            return;
+        }
+        const auto &c=Theme::instance().palette();
+        p->save();
+        p->setRenderHint(QPainter::Antialiasing);
+        if(!(o->state&State_Enabled)) p->setOpacity(.65);
+        QRectF box=QRectF(o->rect).adjusted(1,1,-1,-1);
+        bool on=o->state&(State_On|State_NoChange);
+        bool radio=e==PE_IndicatorRadioButton;
+        p->setPen(QPen(on || o->state&State_MouseOver ? c.primary : c.onSurfaceVariant,1.4));
+        p->setBrush(on?c.primary:c.surfaceContainer);
+        p->drawRoundedRect(box,radio?10:5,radio?10:5);
+        if(on) {
+            p->translate(box.center());
+            p->setPen(QPen(c.onPrimary,2,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+            if(radio){ p->setBrush(c.onPrimary); p->drawEllipse(QPointF(),3,3); }
+            else if(o->state&State_NoChange) p->drawLine(-4,0,4,0);
+            else {p->drawLine(-5,0,-1,4);p->drawLine(-1,4,5,-4);}
+        }
+        p->restore();
+    }
+    void drawComplexControl(ComplexControl cc,const QStyleOptionComplex *o,QPainter *p,const QWidget *w) const override {
+        auto *s=qstyleoption_cast<const QStyleOptionSlider*>(o);
+        if(cc!=CC_Slider || !s || s->orientation!=Qt::Horizontal || s->tickPosition!=QSlider::NoTicks) {
+            QProxyStyle::drawComplexControl(cc,o,p,w);
+            return;
+        }
+        const auto &c=Theme::instance().palette();
+        auto center=subControlRect(cc,o,SC_SliderHandle,w).center();
+        p->save();
+        p->setRenderHint(QPainter::Antialiasing);
+        if(!(s->state&State_Enabled)) p->setOpacity(.6);
+        QPoint a(s->rect.left()+6,center.y()), b(s->rect.right()-6,center.y());
+        p->setPen(QPen(c.outlineVariant,4,Qt::SolidLine,Qt::RoundCap));
+        p->drawLine(a,b);
+        p->setPen(QPen(c.primary,4,Qt::SolidLine,Qt::RoundCap));
+        p->drawLine(s->upsideDown?b:a,center);
+        p->setBrush(c.primary);
+        p->setPen(QPen(c.surface,2));
+        int r=(s->state&State_Sunken)?6:8;
+        p->drawEllipse(center,r,r);
+        if((s->state&State_HasFocus) && w && w->window()->testAttribute(Qt::WA_KeyboardFocusChange)){
+            p->setPen(QPen(c.primary,1));p->setBrush(Qt::NoBrush);p->drawEllipse(center,10,10);
+        }
+        p->restore();
+    }
+};
+class Disclosure final : public QWidget {
+public:
+    explicit Disclosure(QWidget *owner):QWidget(owner) {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        resize(24,24);
+    }
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(Theme::instance().palette().onSurfaceVariant,1.8,Qt::SolidLine,Qt::RoundCap));
+        p.drawLine(7,10,12,15);
+        p.drawLine(12,15,17,10);
+    }
+};
+class ControlEvents final : public QObject {
+public:
+    using QObject::QObject;
+    bool eventFilter(QObject *obj,QEvent *e) override {
+        if(e->type()!=QEvent::Show && e->type()!=QEvent::Resize) return false;
+        if(auto *box=qobject_cast<QComboBox*>(obj)){
+            auto *arrow=box->findChild<QWidget*>("velqiDisclosure",Qt::FindDirectChildrenOnly);
+            if(!arrow){
+                arrow=new Disclosure(box);
+                arrow->setObjectName("velqiDisclosure");
+                arrow->show();
+            }
+            arrow->move(box->isRightToLeft()?4:box->width()-28,(box->height()-24)/2);
+            arrow->raise();
+        }
+        return false;
+    }
+};
+}
+
 namespace Velqi {
 
 Theme &Theme::instance() {
@@ -216,7 +321,7 @@ void Theme::rebuildPalette() {
     const qreal deg = h * 360.0;
     const qreal accentSat = achromatic ? 0.08 : qBound(0.24, seed.hslSaturationF(), 0.44);
     // Keep neutral surfaces genuinely neutral (charcoal / soft stone), NEVER navy blue!
-    const qreal neutralSat = achromatic ? 0.025 : qMin(0.032, accentSat * 0.08);
+    const qreal neutralSat = achromatic ? 0.046 : qMin(0.09, accentSat * 0.28);
     const qreal tertDeg = std::fmod(deg + 42.0, 360.0);
 
     if (m_dark) {
@@ -230,7 +335,7 @@ void Theme::rebuildPalette() {
         m_palette.surfaceContainerHighest = hslTone(deg, neutralSat, m_highContrast ? 0.210 : 0.210);
 
         m_palette.onSurface        = m_highContrast ? QColor("#FFFFFF") : QColor("#ECEEF2");
-        m_palette.onSurfaceVariant = m_highContrast ? QColor("#C6CCD6") : QColor("#9A9FA9");
+        m_palette.onSurfaceVariant = m_highContrast ? QColor("#C6CCD6") : QColor("#B4BBC2");
 
         m_palette.primary            = hslTone(deg, accentSat, achromatic ? 0.72 : (m_highContrast ? 0.74 : 0.67));
         m_palette.onPrimary          = hslTone(deg, accentSat * 0.6, 0.09);
@@ -440,13 +545,13 @@ QFont Theme::font(TypeRole role) const {
         };
         init(TypeRole::DisplayLarge,   dispFamily, 68, QFont::Medium,   -1.6);
         init(TypeRole::DisplayMedium,  dispFamily, 38, QFont::DemiBold, -0.7);
-        init(TypeRole::HeadlineLarge,  dispFamily, 23, QFont::DemiBold, -0.4);
+        init(TypeRole::HeadlineLarge,  dispFamily, 21, QFont::DemiBold, -0.4);
         init(TypeRole::HeadlineMedium, dispFamily, 18, QFont::DemiBold, -0.2);
         init(TypeRole::TitleLarge,     uiFamily,   15, QFont::DemiBold);
         init(TypeRole::TitleMedium,    uiFamily,   14, QFont::Medium);
         init(TypeRole::BodyLarge,      uiFamily,   14, QFont::Normal);
         init(TypeRole::BodyMedium,     uiFamily,   13, QFont::Normal);
-        init(TypeRole::LabelLarge,     uiFamily,   13, QFont::Medium);
+        init(TypeRole::LabelLarge,     uiFamily,   13, QFont::DemiBold);
         init(TypeRole::LabelMedium,    uiFamily,   11, QFont::Medium,    0.35);
         init(TypeRole::Mono,           QStringLiteral("JetBrains Mono"), 13, QFont::Normal, 0.0, true);
         m_fontCacheReady = true;
@@ -481,7 +586,7 @@ QString Theme::buildStyleSheet() const {
         }
         QPushButton:hover, QToolButton:hover, QComboBox:hover { background-color: %6; }
         QPushButton:checked, QToolButton:checked { background-color: %2; color: %3; }
-        QPushButton:focus, QToolButton:focus { border-color: %5; }
+        QPushButton:focus, QToolButton:focus { border-color: %8; }
         QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QComboBox {
             background-color: %4;
             color: %1;
@@ -496,6 +601,7 @@ QString Theme::buildStyleSheet() const {
             color: %10;
             background-color: %9;
         }
+        QComboBox::down-arrow { image: none; width: 0px; }
         QComboBox::drop-down {
             border: none;
             width: 24px;
@@ -513,18 +619,6 @@ QString Theme::buildStyleSheet() const {
         QCheckBox, QRadioButton {
             spacing: 8px;
             color: %1;
-        }
-        QCheckBox::indicator, QRadioButton::indicator {
-            width: 16px;
-            height: 16px;
-            border: 1px solid %8;
-            background-color: %4;
-        }
-        QCheckBox::indicator { border-radius: 4px; }
-        QRadioButton::indicator { border-radius: 8px; }
-        QCheckBox::indicator:checked, QRadioButton::indicator:checked {
-            background-color: %5;
-            border-color: %5;
         }
         QProgressBar {
             background-color: %4;
@@ -696,10 +790,6 @@ QString Theme::buildStyleSheet() const {
             QTabBar::tab {
                 padding: 11px 18px;
             }
-            QCheckBox::indicator, QRadioButton::indicator {
-                width: 22px;
-                height: 22px;
-            }
             QScrollBar:vertical { width: 12px; margin: 4px 2px; }
             QScrollBar::handle:vertical { min-height: 44px; border-radius: 5px; }
             QScrollBar:horizontal { height: 12px; margin: 2px 4px; }
@@ -711,6 +801,11 @@ QString Theme::buildStyleSheet() const {
 
 void Theme::applyToApplication() {
     if (!qApp) return;
+    if(!qApp->property("velqiControls").toBool()){
+        qApp->setProperty("velqiControls",true);
+        qApp->setStyle(new DesktopStyle);
+        qApp->installEventFilter(new ControlEvents(qApp));
+    }
     const QString ss = buildStyleSheet();
     if (m_lastAppliedStyleSheet == ss)
         return;

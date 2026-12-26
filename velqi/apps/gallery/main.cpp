@@ -87,8 +87,8 @@ public:
         auto *barWrap = new QHBoxLayout();
         barWrap->addStretch(1);
         auto *bar = new Velqi::Surface(Velqi::Surface::Low, 11, viewerPage);
-        bar->setBordered(true);
-        auto *bl = new QHBoxLayout(bar);
+        bar->setBordered(false);
+        auto *bl = new QVBoxLayout(bar);
         bl->setContentsMargins(8, 5, 8, 5);
         bl->setSpacing(4);
 
@@ -104,14 +104,17 @@ public:
         wpBtn->setMinimumHeight(30);
         auto *delBtn  = new Velqi::IconButton(QStringLiteral("trash"), 32, 16, Velqi::IconButton::DangerHover, bar);
 
-        bl->addWidget(prevBtn); bl->addWidget(nextBtn);
-        bl->addSpacing(6);
-        bl->addWidget(zOutBtn); bl->addWidget(fitBtn); bl->addWidget(zInBtn);
-        bl->addSpacing(6);
-        bl->addWidget(rotLBtn); bl->addWidget(rotRBtn);
-        bl->addSpacing(8);
-        bl->addWidget(wpBtn);
-        bl->addWidget(delBtn);
+        auto *browse=new QHBoxLayout;
+        auto *edit=new QHBoxLayout;
+        for(auto *b:{prevBtn,nextBtn,zOutBtn}) browse->addWidget(b);
+        browse->addWidget(fitBtn);
+        browse->addWidget(zInBtn);
+        edit->addWidget(rotLBtn);
+        edit->addWidget(rotRBtn);
+        edit->addWidget(wpBtn);
+        edit->addWidget(delBtn);
+        bl->addLayout(browse);
+        bl->addLayout(edit);
         barWrap->addWidget(bar);
         barWrap->addStretch(1);
         vl->addLayout(barWrap);

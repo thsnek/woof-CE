@@ -1,3 +1,5 @@
+#include <QScreen>
+#include "VelqiDesign.h"
 #include "VelqiWidgets.h"
 #include "VelqiIcon.h"
 #include "VelqiIpc.h"
@@ -45,10 +47,10 @@ Button::Button(const QString &text, Style style, QWidget *parent)
     setCursor(Qt::PointingHandCursor);
     setFont(Theme::instance().font(TypeRole::LabelLarge));
     setMinimumHeight(Platform::instance().buttonMinHeight() + 2);
-    setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
+    setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
 
     m_anim = new QPropertyAnimation(this, "hoverProgress", this);
-    m_anim->setDuration(120);
+    m_anim->setDuration(Design::feedback);
     m_anim->setEasingCurve(QEasingCurve::OutCubic);
     connect(&Theme::instance(), &Theme::changed, this, QOverload<>::of(&QWidget::update));
     connect(&Platform::instance(), &Platform::inputModeChanged, this, [this](InputMode) {
@@ -69,10 +71,10 @@ void Button::setIconName(const QString &iconName, int iconSize) {
 QSize Button::sizeHint() const {
     QFontMetrics fm(font());
     const bool touch = Platform::instance().isTouchMode();
-    int w = fm.boundingRect(text()).width() + (m_style == Text ? (touch ? 28 : 20) : (touch ? 38 : 30));
+    int w = fm.boundingRect(text()).width() + (m_style == Text ? (touch ? 28 : 20) : (touch ? 30 : 26));
     if (!m_iconName.isEmpty()) w += m_iconSize + (text().isEmpty() ? 0 : 7);
     const int minH = Platform::instance().buttonMinHeight() + 2;
-    return QSize(qMax(m_style == Text ? (touch ? 56 : 46) : (touch ? 80 : 68), w), qMax(minH, minimumHeight()));
+    return QSize(qMax(m_style == Text ? (touch ? 56 : 46) : (touch ? 66 : 60), w), qMax(minH, minimumHeight()));
 }
 
 void Button::enterEvent(QEvent *) {
@@ -123,7 +125,7 @@ void Button::paintEvent(QPaintEvent *) {
     if (!isEnabled()) {
         bg = p.surfaceContainerHigh;
         fg = p.onSurfaceVariant;
-        fg.setAlpha(115);
+        fg.setAlpha(215);
         border = Qt::transparent;
     } else {
         if (m_hover > 0.001) {
@@ -139,13 +141,13 @@ void Button::paintEvent(QPaintEvent *) {
             bg = Theme::blend(bg, fg, 0.14);
     }
 
-    const qreal rad = 9.0;
+    const qreal rad = m_style==Filled ? qMin(18,height()/2) : Design::controlRadius;
     const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
     pt.setBrush(bg);
     pt.setPen(border.alpha() > 0 ? QPen(border, 1.0) : Qt::NoPen);
     pt.drawRoundedRect(r, rad, rad);
 
-    if (hasFocus()) {
+    if (hasFocus() && window()->testAttribute(Qt::WA_KeyboardFocusChange)) {
         pt.setBrush(Qt::NoBrush);
         pt.setPen(QPen(m_style == Filled ? p.onPrimary : p.primary, 1.5));
         pt.drawRoundedRect(r.adjusted(2, 2, -2, -2), 7, 7);
@@ -227,7 +229,7 @@ void IconButton::paintEvent(QPaintEvent *) {
         pt.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), rad, rad);
     }
 
-    if (hasFocus()) {
+    if (hasFocus() && window()->testAttribute(Qt::WA_KeyboardFocusChange)) {
         pt.setBrush(Qt::NoBrush);
         pt.setPen(QPen(p.primary, 1.5));
         pt.drawRoundedRect(rect().adjusted(2,2,-2,-2), 8, 8);
@@ -381,8 +383,8 @@ void Surface::paintEvent(QPaintEvent *) {
     }
     const QRectF r = m_bordered ? QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5) : QRectF(rect());
     QPainterPath path = roundedPath(r, m_topRadius, m_bottomRadius);
-    pt.fillPath(path, bg);
-    if (m_bordered) {
+    if (!Platform::instance().isAndroid() || m_level!=Low) pt.fillPath(path, bg);
+    if (m_bordered && !Platform::instance().isAndroid()) {
         pt.setPen(QPen(p.outlineVariant, 1.0));
         pt.drawPath(path);
     }
@@ -397,7 +399,7 @@ PreferenceRow::PreferenceRow(const QString &iconName, const QString &title,
     setMinimumHeight(subtitle.isEmpty() ? 52 : 60);
 
     m_lay = new QHBoxLayout(this);
-    m_lay->setContentsMargins(16, 10, 16, 10);
+    m_lay->setContentsMargins(8, 11, 8, 11);
     m_lay->setSpacing(14);
 
     if (!iconName.isEmpty()) {
@@ -410,6 +412,7 @@ PreferenceRow::PreferenceRow(const QString &iconName, const QString &title,
     auto *txt = new QVBoxLayout();
     txt->setSpacing(2);
     m_titleLbl = new QLabel(title, this);
+    m_titleLbl->setWordWrap(true);
     m_titleLbl->setFont(Theme::instance().font(TypeRole::TitleMedium));
     txt->addWidget(m_titleLbl);
 
@@ -428,7 +431,24 @@ PreferenceRow::PreferenceRow(const QString &iconName, const QString &title,
 void PreferenceRow::setTrailingWidget(QWidget *w) {
     if (m_trailing) { m_lay->removeWidget(m_trailing); m_trailing->deleteLater(); }
     m_trailing = w;
-    if (w) m_lay->addWidget(w, 0, Qt::AlignVCenter);
+    if (w) {
+        m_lay->addWidget(w,0,Qt::AlignVCenter);
+        reflow();
+    }
+}
+
+void PreferenceRow::resizeEvent(QResizeEvent *event) {
+    QWidget::resizeEvent(event);
+    reflow();
+}
+void PreferenceRow::reflow() {
+    if(!m_trailing) return;
+    const int control=qMax(m_trailing->minimumWidth(),m_trailing->sizeHint().width());
+    const bool stack=width()<control+218;
+    if(m_iconLbl) m_iconLbl->setVisible(!stack && width()>control+260);
+    m_lay->setDirection(stack?QBoxLayout::TopToBottom:QBoxLayout::LeftToRight);
+    m_lay->setSpacing(stack?8:12);
+    m_lay->setAlignment(m_trailing, stack?Qt::AlignLeft:Qt::AlignVCenter);
 }
 void PreferenceRow::setSubtitle(const QString &sub) { m_subLbl->setText(sub); m_subLbl->setVisible(!sub.isEmpty()); }
 void PreferenceRow::setTitle(const QString &title) { m_titleLbl->setText(title); }
@@ -461,15 +481,15 @@ void PreferenceRow::paintEvent(QPaintEvent *) {
     pt.setRenderHint(QPainter::Antialiasing, true);
     const auto &p = Theme::instance().palette();
 
-    qreal topR = 12, botR = 12;
-    if (m_pos == Top)         { topR = 12; botR = 2; }
-    else if (m_pos == Middle) { topR = 2;  botR = 2; }
-    else if (m_pos == Bottom) { topR = 2;  botR = 12; }
-
-    QColor bg = p.surfaceContainer;
-    if (m_hovered && m_clickable)
-        bg = p.surfaceContainerHigh;
-    pt.fillPath(roundedPath(QRectF(rect()), topR, botR), bg);
+    if(m_hovered && m_clickable) {
+        pt.setPen(Qt::NoPen);
+        pt.setBrush(p.surfaceContainerHigh);
+        pt.drawRoundedRect(rect(),8,8);
+    }
+    if(m_pos==Top || m_pos==Middle) {
+        pt.setPen(QPen(p.outlineVariant,1));
+        pt.drawLine(8,height()-1,width()-8,height()-1);
+    }
 }
 
 // ============================================================
@@ -479,7 +499,7 @@ SegmentedControl::SegmentedControl(const QStringList &items, QWidget *parent)
     : QWidget(parent), m_items(items) {
     setMouseTracking(true);
     setCursor(Qt::PointingHandCursor);
-    setFixedHeight(32);
+    setFixedHeight(Platform::instance().isTouchMode()?42:32);
     setFont(Theme::instance().font(TypeRole::LabelLarge));
     connect(&Theme::instance(), &Theme::changed, this, QOverload<>::of(&QWidget::update));
 }
@@ -526,8 +546,8 @@ void SegmentedControl::paintEvent(QPaintEvent *) {
     for (int i = 0; i < m_items.size(); ++i) {
         QRectF r(i * segW + 2.5, 2.5, segW - 5.0, height() - 5.0);
         if (i == m_current) {
-            pt.setBrush(p.surfaceContainerLowest);
-            pt.setPen(QPen(p.outlineVariant, 0.8));
+            pt.setBrush(p.primaryContainer);
+            pt.setPen(Qt::NoPen);
             pt.drawRoundedRect(r, 7.0, 7.0);
         } else if (i == m_hovered) {
             pt.setPen(Qt::NoPen);
@@ -535,7 +555,7 @@ void SegmentedControl::paintEvent(QPaintEvent *) {
             pt.drawRoundedRect(r, 7.0, 7.0);
         }
         pt.setFont(font());
-        pt.setPen(i == m_current ? p.onSurface : p.onSurfaceVariant);
+        pt.setPen(i == m_current ? p.onPrimaryContainer : p.onSurfaceVariant);
         pt.drawText(r, Qt::AlignCenter, m_items[i]);
     }
 }
@@ -636,15 +656,17 @@ void NavItem::paintEvent(QPaintEvent *) {
 
     if (m_selected) {
         pt.setPen(Qt::NoPen);
-        pt.setBrush(p.primaryContainer);
-        pt.drawRoundedRect(rect(), 9.0, 9.0);
+        pt.setBrush(p.surfaceContainerHigh);
+        pt.drawRoundedRect(rect(), Design::controlRadius, Design::controlRadius);
+        pt.setBrush(p.primary);
+        pt.drawRoundedRect(QRect(2,(height()-20)/2,3,20),1.5,1.5);
     } else if (m_hovered) {
         pt.setPen(Qt::NoPen);
         pt.setBrush(p.surfaceContainerHigh);
         pt.drawRoundedRect(rect(), 9.0, 9.0);
     }
 
-    const QColor fg = m_selected ? p.onPrimaryContainer : p.onSurfaceVariant;
+    const QColor fg = m_selected ? p.primary : p.onSurfaceVariant;
     QPixmap pm = Icon::pixmap(m_iconName, 18, fg);
     pt.drawPixmap(12, (height() - 18) / 2, pm);
 
@@ -693,7 +715,7 @@ void Chip::paintEvent(QPaintEvent *) {
         bg = Theme::blend(bg, fg, 0.08);
 
     pt.setPen(m_customTone || isChecked() ? Qt::NoPen : QPen(p.outlineVariant, 0.8));
-    if (hasFocus()) pt.setPen(QPen(p.primary, 1.6));
+    if (hasFocus() && window()->testAttribute(Qt::WA_KeyboardFocusChange)) pt.setPen(QPen(p.primary, 1.6));
     pt.setBrush(bg);
     pt.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8.0, 8.0);
 
@@ -791,8 +813,8 @@ ConfirmDialog::ConfirmDialog(const QString &title, const QString &message,
                              QWidget *parent)
     : QDialog(parent, Qt::Dialog | Qt::FramelessWindowHint) {
     setModal(true);
-    setMinimumWidth(380);
-    setMaximumWidth(460);
+    setMinimumWidth(qMin(380,QApplication::primaryScreen()->availableGeometry().width()-24));
+    setMaximumWidth(qMin(460,QApplication::primaryScreen()->availableGeometry().width()-24));
 
     const auto &t = Theme::instance();
     const auto &p = t.palette();

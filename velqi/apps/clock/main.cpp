@@ -1,3 +1,5 @@
+#include <QComboBox>
+#include <QResizeEvent>
 #include "VelqiIpc.h"
 #include "VelqiTheme.h"
 #include "VelqiWidgets.h"
@@ -22,6 +24,17 @@
 #include <QVBoxLayout>
 #include <cmath>
 
+class ClockPages final : public QStackedWidget {
+public:
+    using QStackedWidget::QStackedWidget;
+    QSize minimumSizeHint() const override {
+        return currentWidget() ? currentWidget()->minimumSizeHint() : QSize(0,0);
+    }
+    QSize sizeHint() const override {
+        return currentWidget() ? currentWidget()->sizeHint() : QSize(0,0);
+    }
+};
+
 class PrecisionAnalogClock : public QWidget {
     Q_OBJECT
 public:
@@ -37,7 +50,8 @@ protected:
         const auto &p = Velqi::Theme::instance().palette();
         const QTime t = QTime::currentTime();
 
-        const QPointF c(width() * 0.5, height() * 0.5);
+        pt.scale(width() / 224.0, height() / 224.0);
+        const QPointF c(112, 112);
         const qreal R = 98.0;
 
         // Clean circular precision dial with hairline bezel
@@ -121,15 +135,21 @@ public:
             QStringLiteral("Clock"), QStringLiteral("Alarms"),
             QStringLiteral("Stopwatch"), QStringLiteral("Timer")
         }, this);
-        m_seg->setFixedSize(336, 30);
+        m_seg->setFixedSize(400, 38);
+        m_modes=new QComboBox(this);
+        m_modes->setAccessibleName("Clock mode");
+        m_modes->addItems({"Clock","Alarms","Stopwatch","Timer"});
+        headerExtraLayout()->addWidget(m_modes);
+        connect(m_modes,QOverload<int>::of(&QComboBox::currentIndexChanged),m_seg,&Velqi::SegmentedControl::setCurrentIndex);
+        connect(m_seg,&Velqi::SegmentedControl::currentChanged,m_modes,&QComboBox::setCurrentIndex);
         headerExtraLayout()->addStretch(1);
         headerExtraLayout()->addWidget(m_seg);
         headerExtraLayout()->addStretch(1);
 
         auto *root = new QVBoxLayout(contentWidget());
-        root->setContentsMargins(24, 18, 24, 20);
+        root->setContentsMargins(10, 12, 10, 12);
 
-        m_stack = new QStackedWidget(contentWidget());
+        m_stack = new ClockPages(contentWidget());
         m_stack->addWidget(buildClockTab());
         m_stack->addWidget(buildAlarmsTab());
         m_stack->addWidget(buildStopwatchTab());
@@ -138,6 +158,7 @@ public:
 
         connect(m_seg, &Velqi::SegmentedControl::currentChanged, this, [this](int idx) {
             m_stack->setCurrentIndex(idx);
+            m_stack->updateGeometry();
             updateTimerCadence();
             onTick();
         });
@@ -176,11 +197,12 @@ private:
     QWidget *buildClockTab() {
         auto *w = new QWidget();
         auto *hl = new QHBoxLayout(w);
-        hl->setSpacing(36);
+        m_face=hl;
+        hl->setSpacing(20);
         hl->addStretch(1);
 
         m_analog = new PrecisionAnalogClock(w);
-        hl->addWidget(m_analog, 0, Qt::AlignVCenter);
+        hl->addWidget(m_analog, 0, Qt::AlignCenter);
 
         auto *col = new QVBoxLayout();
         col->setSpacing(6);
@@ -393,6 +415,22 @@ private:
         for (const auto &a : m_alarms) m_alarmList->addItem(QStringLiteral("%1   —   %2").arg(a.time, a.label));
     }
 
+    QComboBox *m_modes=nullptr;
+    QBoxLayout *m_face=nullptr;
+    void resizeEvent(QResizeEvent *e) override {
+        Velqi::Window::resizeEvent(e);
+        if(!m_face) return;
+        bool compact=width()<620;
+        m_modes->setVisible(width()<440);
+        m_seg->setVisible(width()>=440);
+        m_face->setDirection(compact?QBoxLayout::TopToBottom:QBoxLayout::LeftToRight);
+        const int diameter = qBound(116, height()-154, 224);
+        m_analog->setFixedSize(diameter, diameter);
+        m_analog->setVisible(!compact || height()>590);
+        auto font=m_timeLbl->font();
+        font.setPixelSize(compact?38:52);
+        m_timeLbl->setFont(font);
+    }
     Velqi::SegmentedControl *m_seg = nullptr;
     QStackedWidget *m_stack = nullptr;
     PrecisionAnalogClock *m_analog = nullptr;

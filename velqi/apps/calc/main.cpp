@@ -1,3 +1,5 @@
+#include <QScrollArea>
+#include "VelqiPlatform.h"
 #include "VelqiTheme.h"
 #include "VelqiWidgets.h"
 #include "VelqiWindow.h"
@@ -172,12 +174,21 @@ public:
         headerExtraLayout()->addWidget(sciChip);
         headerExtraLayout()->addWidget(histChip);
 
-        auto *root = new QVBoxLayout(contentWidget());
+        auto *viewport=new QScrollArea(contentWidget());
+        auto *outer=new QVBoxLayout(contentWidget());
+        outer->setContentsMargins(0,0,0,0);
+        outer->addWidget(viewport);
+        viewport->setWidgetResizable(true);
+        viewport->setFrameShape(QFrame::NoFrame);
+        Velqi::Platform::installTouchScroll(viewport);
+        auto *body=new QWidget;
+        viewport->setWidget(body);
+        auto *root = new QVBoxLayout(body);
         root->setContentsMargins(16, 12, 16, 16);
         root->setSpacing(10);
 
         auto *disp = new Velqi::Surface(Velqi::Surface::Low, 14, contentWidget());
-        disp->setBordered(true);
+        disp->setBordered(false);
         auto *dl = new QVBoxLayout(disp);
         dl->setContentsMargins(18, 16, 18, 16);
         dl->setSpacing(4);
@@ -194,6 +205,8 @@ public:
         connect(m_exprEdit, &QLineEdit::returnPressed, this, &CalcWindow::commitEval);
 
         m_resultLbl = new QLabel(QStringLiteral("0"), disp);
+        m_resultLbl->setWordWrap(true);
+        m_resultLbl->setMinimumWidth(0);
         m_resultLbl->setAlignment(Qt::AlignRight);
         QFont rf = Velqi::Theme::instance().font(Velqi::TypeRole::DisplayMedium);
         rf.setPixelSize(42);

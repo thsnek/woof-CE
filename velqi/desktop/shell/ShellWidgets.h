@@ -179,7 +179,6 @@ private:
     QuickFeatureTile *m_darkTile = nullptr;
     QuickFeatureTile *m_dndTile = nullptr;
     QuickFeatureTile *m_dispTile = nullptr;
-    QuickFeatureTile *m_oskTile = nullptr;
     QWidget *m_dispDrawer = nullptr;
     QComboBox *m_resCombo = nullptr;
     QLabel *m_batLbl = nullptr;
@@ -265,7 +264,6 @@ private:
     QHBoxLayout *m_wsLayout = nullptr;
     QHBoxLayout *m_appsLayout = nullptr;
     QWidget *m_appsHost = nullptr;
-    IconButton *m_oskBtn = nullptr;
     QPushButton *m_dateBtn = nullptr;
     QPushButton *m_statusBtn = nullptr;
     QLabel *m_netIcon = nullptr;

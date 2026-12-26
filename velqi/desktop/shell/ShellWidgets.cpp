@@ -1,3 +1,4 @@
+#include "VelqiMotion.h"
 #include <QToolButton>
 #include "ShellWidgets.h"
 #include "VelqiIcon.h"
@@ -140,7 +141,7 @@ void ShelfAppButton::paintEvent(QPaintEvent *) {
         pt.drawRoundedRect(QRectF(3, 2, width() - 6, height() - 6), 10, 10);
     }
 
-    const int sz = m_hovered ? 34 : 32;
+    const int sz = isDown()?26:28;
     QPixmap pm = Icon::appPixmap(m_appKey, sz);
     pt.drawPixmap((width() - sz) / 2, (height() - 4 - sz) / 2, pm);
 
@@ -196,7 +197,7 @@ QuickFeatureTile::QuickFeatureTile(const QString &iconName, const QString &title
                                    const QString &subtitle, QWidget *parent)
     : QAbstractButton(parent), m_icon(iconName), m_title(title), m_subtitle(subtitle) {
     setFixedHeight(58);
-    setMinimumWidth(148);
+    setMinimumWidth(112);
     setCursor(Qt::PointingHandCursor);
     connect(&Theme::instance(), &Theme::changed, this, QOverload<>::of(&QWidget::update));
 }
@@ -217,11 +218,13 @@ void QuickFeatureTile::paintEvent(QPaintEvent *) {
     QColor subFg = m_active ? Theme::blend(p.onPrimaryContainer, p.primaryContainer, 0.28) : p.onSurfaceVariant;
     if (m_hovered) bg = Theme::blend(bg, fg, 0.06);
 
-    pt.setPen(m_active ? Qt::NoPen : QPen(p.outlineVariant, 0.8));
+    pt.setPen(Qt::NoPen);
     pt.setBrush(bg);
     pt.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 11, 11);
 
-    pt.drawPixmap(13, (height() - 19) / 2, Icon::pixmap(m_icon, 19, fg));
+    pt.setBrush(m_active?p.primary:p.surfaceContainerLowest);
+    pt.drawEllipse(QRectF(6,(height()-30)/2,30,30));
+    pt.drawPixmap(12, (height()-18)/2,Icon::pixmap(m_icon,18,m_active?p.onPrimary:fg));
 
     QFont tf = Theme::instance().font(TypeRole::LabelLarge);
     pt.setFont(tf);
@@ -294,6 +297,10 @@ public:
         } else if (event->type()==QEvent::MouseMove) {
             auto *m=static_cast<QMouseEvent*>(event);
             if ((m->buttons()&Qt::LeftButton) && (m->globalPos()-press).manhattanLength()>QApplication::startDragDistance()) {
+                if(b->objectName()=="desktopShortcut") {
+                    b->raise();
+                    b->move(b->parentWidget()->mapFromGlobal(m->globalPos())-QPoint(55,45));
+                }
                 moving=true;
                 b->setCursor(Qt::ClosedHandCursor);
                 b->setDown(false);
@@ -334,6 +341,23 @@ void DesktopCanvas::loadShortcuts() {
         b->deleteLater();
     }
     QSettings config(layoutPath(),QSettings::IniFormat);
+    if(Platform::instance().isAndroid() && !config.value("gridInitialized",false).toBool()) {
+        config.setValue("gridInitialized",true);
+        if(!config.childGroups().contains("shortcuts")) {
+            int row=0;
+            for(QString key:QStringList{"files","browser","store"}) {
+                config.beginGroup("shortcuts/velqi-"+key+".desktop");
+                config.setValue("exec","velqi-"+key);
+                config.setValue("icon",key);
+                config.setValue("name",key=="files"?"Files":key=="browser"?"Browser":"Store");
+                config.setValue("point",QPoint(12,66+row++*100));
+                config.endGroup();
+            }
+        }
+        config.sync();
+    }
+    const int cols=qMax(1,(width()-8)/112), rows=qMax(1,(height()-120)/96);
+    QSet<int> occupied;
     config.beginGroup("shortcuts");
     for (const auto &id:config.childGroups()) {
         config.beginGroup(id);
@@ -348,15 +372,27 @@ void DesktopCanvas::loadShortcuts() {
         b->setIcon(Icon::appIcon(entry.icon,48));
         b->setIconSize(QSize(48,48));
         b->setFixedSize(110,90);
-        b->setStyleSheet("QToolButton{color:white;background:rgba(15,18,16,130);border-radius:10px;}QToolButton:focus,QToolButton:hover{border:2px solid #a4cbb0;}");
+        b->setStyleSheet(Theme::instance().isDark()?
+            "QToolButton{padding:0;color:white;background:transparent;border:0;}QToolButton:hover,QToolButton:pressed{background:rgba(255,255,255,36);}" :
+            "QToolButton{padding:0;color:#171c19;background:transparent;border:0;}QToolButton:hover,QToolButton:pressed{background:rgba(0,0,0,26);}");
         b->setText(b->fontMetrics().elidedText(entry.name,Qt::ElideRight,100));
         b->setToolTip(entry.name);
         auto pos=config.value("point").toPoint();
-        b->move(qBound(0,pos.x(),qMax(0,width()-110)),qBound(58,pos.y(),qMax(58,height()-150)));
+        int slot=-1,best=INT_MAX;
+        QPoint target;
+        for(int i=0;i<rows*cols;++i) {
+            if(occupied.contains(i)) continue;
+            const QPoint point((width()-cols*112)/2+(i/rows)*112,60+(i%rows)*96);
+            int distance=(pos-point).manhattanLength();
+            if(distance<best) { target=point; slot=i; best=distance; }
+        }
+        if(slot<0) { b->deleteLater(); config.endGroup(); continue; }
+        occupied.insert(slot);
+        b->move(target);
         b->show();
         connect(b,&QToolButton::clicked,b,[entry]{ launchCommand(entry.exec); });
         new Placement(b,[this,entry](QPoint pt){
-            if (overShelf(pt)) changePin(pinId(entry.id),-1,entry);
+            if (overShelf(pt)) { changePin(pinId(entry.id),-1,entry); loadShortcuts(); }
             else placeShortcut(entry,mapFromGlobal(pt)-QPoint(55,45));
         });
         b->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -447,10 +483,6 @@ void DesktopCanvas::showDesktopMenu(const QPoint &globalPos) {
     connect(dispAct, &QAction::triggered, this, [this]() { emit openSettingsRequested(QStringLiteral("display")); });
     auto *termAct = menu.addAction(QStringLiteral("Open Terminal"));
     connect(termAct, &QAction::triggered, this, []() { launchCommand(QStringLiteral("velqi-terminal")); });
-    if (Platform::instance().isAndroid()) {
-        auto *oskAct = menu.addAction(QStringLiteral("Toggle On-Screen Keyboard"));
-        connect(oskAct, &QAction::triggered, this, []() { Platform::instance().toggleVirtualKeyboard(); });
-    }
     menu.addSeparator();
     auto *pwrAct = menu.addAction(Platform::instance().isAndroid() ? QStringLiteral("Velqi Session...") : QStringLiteral("Power..."));
     connect(pwrAct, &QAction::triggered, this, [this]() { emit powerMenuRequested(); });
@@ -468,7 +500,7 @@ AppLauncher::AppLauncher(QWidget *parent)
     root->setContentsMargins(20, 16, 20, 14);
     root->setSpacing(12);
 
-    m_search = new SearchBar(QStringLiteral("Search applications..."), this);
+    m_search = new SearchBar(QStringLiteral("Search apps"), this);
     m_search->setFixedHeight(Platform::instance().isTouchMode() ? 44 : 38);
     connect(m_search, &SearchBar::textChanged, this, &AppLauncher::rebuildGrid);
     connect(m_search, &SearchBar::returnPressed, this, [this]() {
@@ -500,7 +532,7 @@ AppLauncher::AppLauncher(QWidget *parent)
     m_grid->setContentsMargins(0, 4, 0, 0);
     m_grid->setHorizontalSpacing(4);
     m_grid->setVerticalSpacing(8);
-    m_grid->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    m_grid->setAlignment(Qt::AlignTop | Qt::AlignHCenter);
     scroll->setWidget(m_gridContainer);
     root->addWidget(scroll, 1);
 
@@ -677,7 +709,7 @@ void AppLauncher::applyTheme() {
 
 void AppLauncher::popupAt(const QRect &screenGeom) {
     const int shelfH = Platform::instance().shelfHeight();
-    const int w = qMin(640, qMax(316, screenGeom.width() - 24));
+    const int w = qMin(640, qMax(260, screenGeom.width() - 24));
     const int h = qMin(Platform::isPortraitScreen() ? 520 : 420, qMax(280, screenGeom.height() - shelfH - 28));
     setFixedSize(w, h);
     const int nextCols = qBound(2, (w - 54) / 100, 6);
@@ -692,6 +724,7 @@ void AppLauncher::popupAt(const QRect &screenGeom) {
     move(px, py);
     m_search->clear();
     show();
+    Motion::enter(this,QPoint(0,topShelf?-8:8));
     raise();
     activateWindow();
     if (!Platform::instance().isTouchMode())
@@ -749,21 +782,15 @@ QuickSettingsPanel::QuickSettingsPanel(QWidget *parent)
     // Feature Tile Grid — Live Touch/Mouse switcher on Android (zero fake hardware toggles!)
     auto *grid = new QGridLayout();
     grid->setSpacing(8);
-    m_inputTile = new QuickFeatureTile(QStringLiteral("accessibility"), QStringLiteral("Input Mode"), QStringLiteral("Mouse"), this);
-    m_darkTile  = new QuickFeatureTile(QStringLiteral("moon"), QStringLiteral("Appearance"), QStringLiteral("Dark"), this);
-    m_dndTile   = new QuickFeatureTile(QStringLiteral("dnd"), QStringLiteral("Do Not Disturb"), QStringLiteral("Off"), this);
+    m_inputTile = new QuickFeatureTile(QStringLiteral("accessibility"), QStringLiteral("Input"), QStringLiteral("Mouse"), this);
+    m_darkTile  = new QuickFeatureTile(QStringLiteral("moon"), QStringLiteral("Theme"), QStringLiteral("Dark"), this);
+    m_dndTile   = new QuickFeatureTile(QStringLiteral("dnd"), QStringLiteral("Quiet"), QStringLiteral("Off"), this);
     if (android) {
-        m_oskTile = new QuickFeatureTile(QStringLiteral("keyboard"), QStringLiteral("Keyboard"), QStringLiteral("Tap to toggle"), this);
         m_dispTile = new QuickFeatureTile(QStringLiteral("display"), QStringLiteral("Scale"), QStringLiteral("100%"), this);
         grid->addWidget(m_inputTile, 0, 0);
         grid->addWidget(m_darkTile,  0, 1);
-        grid->addWidget(m_oskTile,   1, 0);
-        grid->addWidget(m_dispTile,  1, 1);
-        grid->addWidget(m_dndTile,   2, 0, 1, 2);
-        connect(m_oskTile, &QAbstractButton::clicked, this, [this]() {
-            hide();
-            Platform::instance().toggleVirtualKeyboard();
-        });
+        grid->addWidget(m_dispTile, 1, 0);
+        grid->addWidget(m_dndTile, 1, 1);
     } else {
         m_netTile  = new QuickFeatureTile(QStringLiteral("network"), QStringLiteral("Network"), QStringLiteral("Checking..."), this);
         m_dispTile = new QuickFeatureTile(QStringLiteral("display"), QStringLiteral("Display"), QStringLiteral("Auto"), this);
@@ -903,7 +930,7 @@ void QuickSettingsPanel::refreshInputModeTile() {
     if (!m_inputTile) return;
     const bool touch = Platform::instance().isTouchMode();
     m_inputTile->setActive(touch);
-    m_inputTile->setSubtitle(touch ? QStringLiteral("Touch Mode") : QStringLiteral("Mouse Mode"));
+    m_inputTile->setSubtitle(touch ? QStringLiteral("Touch") : QStringLiteral("Mouse"));
 }
 
 void QuickSettingsPanel::refreshResolutions() {
@@ -1048,6 +1075,7 @@ void QuickSettingsPanel::popupAt(const QRect &screenGeom) {
     move(px, py);
     applyRoundedMask(this, 14);
     show();
+    Motion::enter(this,QPoint(0,topShelf?-8:8));
     raise();
     activateWindow();
 }
@@ -1187,6 +1215,7 @@ void NotificationCenter::popupAt(const QRect &screenGeom) {
     move(px, py);
     applyRoundedMask(this, 14);
     show();
+    Motion::enter(this,QPoint(0,topShelf?-8:8));
     raise();
     activateWindow();
 }
@@ -1210,7 +1239,7 @@ void NotificationCenter::paintEvent(QPaintEvent *) {
 ToastPopup::ToastPopup(const NotificationItem &item, const QRect &screenGeom, QWidget *parent)
     : QWidget(parent, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus) {
     setAttribute(Qt::WA_DeleteOnClose);
-    setFixedWidth(332);
+    setFixedWidth(qMin(332,QApplication::primaryScreen()->availableGeometry().width()-16));
     setCursor(Qt::PointingHandCursor);
 
     const auto &p = Theme::instance().palette();
@@ -1292,7 +1321,8 @@ VelqiShelf::VelqiShelf(QWidget *parent)
     m_rootLayout->setSpacing(6);
 
     // Left: Minimalist Velqi V-mark launcher button + optional Workspace pills
-    m_launcherBtn = new IconButton(QStringLiteral("velqi-logo"), Platform::instance().isTouchMode() ? 44 : 38, 20, IconButton::Standard, this);
+    m_launcherBtn = new IconButton(QStringLiteral("velqi-logo"), Platform::instance().isTouchMode() ? 44 : 38, 25, IconButton::Tonal, this);
+    m_launcherBtn->setAccessibleName("Applications");
     m_launcherBtn->setToolTip(QStringLiteral("Applications (Super)"));
     connect(m_launcherBtn, &QAbstractButton::clicked, this, &VelqiShelf::toggleLauncher);
     m_rootLayout->addWidget(m_launcherBtn);
@@ -1313,12 +1343,6 @@ VelqiShelf::VelqiShelf(QWidget *parent)
     m_rootLayout->addWidget(m_appsHost);
 
     m_rootLayout->addStretch(1);
-
-    // Right: Optional Touch/Android On-Screen Keyboard toggle + Restrained Status Cluster
-    m_oskBtn = new IconButton(QStringLiteral("keyboard"), Platform::instance().isTouchMode() ? 40 : 34, 17, IconButton::Standard, this);
-    m_oskBtn->setToolTip(QStringLiteral("Toggle On-Screen Keyboard"));
-    connect(m_oskBtn, &QAbstractButton::clicked, this, []() { Platform::instance().toggleVirtualKeyboard(); });
-    m_rootLayout->addWidget(m_oskBtn);
 
     m_dateBtn = new QPushButton(this);
     m_dateBtn->setCursor(Qt::PointingHandCursor);
@@ -1403,9 +1427,7 @@ void VelqiShelf::applyInputMode() {
     const auto &plat = Platform::instance();
     const bool touch = plat.isTouchMode();
     setFixedHeight(plat.shelfHeight());
-    m_launcherBtn->setButtonSize(touch ? 44 : 38, touch ? 22 : 20);
-    m_oskBtn->setButtonSize(touch ? 42 : 34, touch ? 19 : 16);
-    m_oskBtn->setVisible(plat.isAndroid() && (touch || plat.oskEnabled()));
+    m_launcherBtn->setButtonSize(touch ? 44 : 38, touch ? 26 : 24);
     const int ctlH = touch ? 42 : 34;
     m_dateBtn->setFixedHeight(ctlH);
     m_statusBtn->setFixedHeight(ctlH);
@@ -1466,9 +1488,9 @@ void VelqiShelf::reposition(const QRect &screenGeom) {
 
     m_dateBtn->setVisible(!compact);
     m_netIcon->setVisible(!compact && !Platform::instance().isAndroid());
-    m_volIcon->setVisible(!narrow);
+    m_volIcon->setVisible(screenGeom.width()>=460);
     m_wsHost->setVisible(!compact && X11Helper::desktopCount() > 1);
-    m_statusBtn->setMinimumWidth(narrow ? 56 : (compact ? 68 : 96));
+    m_statusBtn->setMinimumWidth(narrow ? 80 : (compact ? 88 : 96));
 
     const int y = m_topEdge ? screenGeom.y() : (screenGeom.y() + screenGeom.height() - height());
     setFixedWidth(screenGeom.width());
@@ -1602,8 +1624,9 @@ void VelqiShelf::refreshWindows(bool force) {
         {QStringLiteral("settings"),  QStringLiteral("Settings"),       QStringLiteral("velqi-settings")}
     };
 
-    const int maxIcons = m_narrowPortrait ? 3 : (m_compactScreen ? 4 : 12);
-    const int overflowExtra = m_narrowPortrait ? 0 : (m_compactScreen ? 1 : 4);
+    const int capacity=qBound(1,(width()-(m_compactScreen?202:390))/(48+m_appsLayout->spacing()),14);
+    const int overflowExtra=qMin(qMax(0,capacity-2),int(wins.size()));
+    const int maxIcons=capacity-overflowExtra;
     int shownIcons = 0;
     QSet<uint64_t> matchedWids;
     for (const QString &pinKey : m_pinnedKeys) {
@@ -1678,7 +1701,7 @@ void VelqiShelf::applyShelfStyle() {
     const QColor stBg = m_quickOpen ? p.primaryContainer : p.surfaceContainerHigh;
     const QColor stFg = m_quickOpen ? p.onPrimaryContainer : p.onSurface;
     m_statusBtn->setStyleSheet(QStringLiteral(
-        "QPushButton { background: %1; border: none; border-radius: 8px; }"
+        "QPushButton { background: %1; border: none; border-radius: 16px; padding: 0px; }"
         "QPushButton:hover { background: %2; }"
     ).arg(stBg.name(), Theme::blend(stBg, stFg, 0.08).name()));
     m_netIcon->setPixmap(Icon::pixmap(QStringLiteral("network"), 15, stFg));
@@ -1723,7 +1746,12 @@ void VelqiShelf::updateClockText() {
 void VelqiShelf::paintEvent(QPaintEvent *) {
     QPainter pt(this);
     const auto &p = Theme::instance().palette();
-    pt.fillRect(rect(), p.surfaceContainerLow);
+    pt.fillRect(rect(),p.surfaceContainerLowest);
+    pt.setRenderHint(QPainter::Antialiasing);
+    pt.setPen(Qt::NoPen);
+    pt.setBrush(p.surfaceContainer);
+    if(m_appsHost->width()>0)
+        pt.drawRoundedRect(m_appsHost->geometry().adjusted(-3,0,3,0),18,18);
     pt.fillRect(0, m_topEdge ? (height() - 1) : 0, width(), 1, p.outlineVariant);
 }
 

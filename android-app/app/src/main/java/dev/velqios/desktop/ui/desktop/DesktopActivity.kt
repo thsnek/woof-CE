@@ -25,6 +25,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
@@ -200,7 +204,7 @@ class DesktopActivity : ComponentActivity() {
         }
     }
 
-    private var lastTouchSurfaceY: Float = 0f
+    private var lastTouchSurfaceY by mutableStateOf(0f)
     private var lastDesktopW: Int = 0
     private var lastDesktopH: Int = 0
     private var imeWasOpen: Boolean = false
@@ -253,6 +257,61 @@ class DesktopActivity : ComponentActivity() {
     }
 
     private var resizeTask: Runnable? = null
+    private var maintaining=false
+
+    private fun maintenance(action:String) {
+        if (maintaining) return
+        val apk=action=="apk"
+        android.app.AlertDialog.Builder(this)
+            .setTitle(when(action) {
+                "apk" -> "Update Android app?"
+                "rollback" -> "Restore previous desktop?"
+                "repair" -> "Verify and repair desktop?"
+                else -> "Update desktop?"
+            })
+            .setMessage(if(apk) "Android will ask you to confirm installation." else "Save your work. The desktop will stop before maintenance.")
+            .setNegativeButton("Cancel",null)
+            .setPositiveButton("Continue") { _,_ ->
+                if(maintaining) return@setPositiveButton
+                maintaining=true
+                val dialog=android.app.AlertDialog.Builder(this)
+                    .setMessage("Preparing…").setCancelable(false)
+                    .setNegativeButton("Cancel",null).show()
+                val cancel=dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)
+                cancel.isEnabled=false
+                val installer=dev.velqios.desktop.runtime.RuntimeInstaller(applicationContext)
+                val report:(dev.velqios.desktop.runtime.InstallProgress)->Unit={ p ->
+                    runOnUiThread {
+                        cancel.isEnabled=p.stage.name=="DOWNLOADING"
+                        dialog.setMessage(p.detail + if(p.totalBytes>0) "  ${p.downloadedBytes*100/p.totalBytes}%" else if(p.extractedFiles>0) "  ${p.extractedFiles} files" else "")
+                    }
+                }
+                val job=lifecycleScope.launch {
+                    try {
+                        if(apk) {
+                            val release=installer.fetchReleaseManifest().getOrThrow()
+                            startActivity(installer.downloadApk(release,report).getOrThrow())
+                        } else {
+                            SessionManager.stopForMaintenance()
+                            if(action=="rollback") kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                installer.rollbackRuntime().getOrThrow()
+                            } else installer.installFromGitHub(action=="repair",report).getOrThrow()
+                            android.widget.Toast.makeText(applicationContext,"Desktop files verified. Start a new session.",android.widget.Toast.LENGTH_LONG).show()
+                            finish()
+                        }
+                    } catch(e:Exception) {
+                        if(!isFinishing && !isDestroyed) android.app.AlertDialog.Builder(this@DesktopActivity)
+                            .setMessage(e.message ?: "Maintenance interrupted")
+                            .setPositiveButton("Close",null).setOnDismissListener { if(!apk) finish() }.show()
+                    } finally {
+                        dialog.dismiss()
+                        if(apk) maintaining=false
+                    }
+                }
+                cancel.setOnClickListener { job.cancel() }
+            }.show()
+    }
+
     private fun scheduleViewport(w: Int, h: Int) {
         resizeTask?.let { window.decorView.removeCallbacks(it) }
         resizeTask = Runnable { handleViewportMeasured(w, h) }.also {
@@ -261,6 +320,7 @@ class DesktopActivity : ComponentActivity() {
     }
 
     private fun handleViewportMeasured(w: Int, h: Int) {
+        if(maintaining) return
         if (w <= 0 || h <= 0) return
         val density = resources.displayMetrics.density
         val (targetW, targetH) = prefs.computeDesktopDimensions(w, h, density)
@@ -285,7 +345,7 @@ class DesktopActivity : ComponentActivity() {
         }
 
         // Smoothly pan canvas only while keyboard covers focused point; NEVER resize X11 desktop on IME open/close.
-        LaunchedEffect(imeBottomPx, toolbarHeightPx) {
+        LaunchedEffect(imeBottomPx, toolbarHeightPx, lastTouchSurfaceY) {
             val view = surfaceView
             if (imeBottomPx > 0) {
                 imeWasOpen = true
@@ -312,13 +372,15 @@ class DesktopActivity : ComponentActivity() {
             SessionManager.events.collect { ev ->
                 when (ev) {
                     HostUiEvent.ToggleKeyboard -> toggleSoftKeyboard()
-                    HostUiEvent.SessionStopped -> finish()
+                    is HostUiEvent.Maintenance -> maintenance(ev.action)
+                    is HostUiEvent.Caret -> surfaceView?.let { lastTouchSurfaceY=ev.position*it.height }
+                    HostUiEvent.SessionStopped -> if(!maintaining) finish()
                 }
             }
         }
 
         val cutoutModifier = if (respectCutoutState.value && !prefs.immersiveFullscreen) {
-            Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
+            Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
         } else if (respectCutoutState.value) {
             Modifier.windowInsetsPadding(WindowInsets.displayCutout)
         } else {
@@ -529,11 +591,11 @@ private class VelqiDesktopSurfaceView(
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
-        onSurfaceReady(holder, width, height)
+        onSurfaceReady(holder, this.width, this.height)
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        onSurfaceReady(holder, width, height)
+        onSurfaceReady(holder, this.width, this.height)
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {

@@ -3,12 +3,12 @@
 # Supports:
 #   --runtime proot   (Default: native Termux:X11 + PulseAudio + VirGL + prebuilt Debian ARM64 Velqi Desktop + Firefox ESR & Games)
 #   --runtime native  (Zero-PRoot: builds and runs Velqi Desktop directly in native Termux $PREFIX)
-#   --bundle <file>   (Install from a local velqi-desktop-android-0.2.3-arm64.tar.gz package)
+#   --bundle <file>   (Install from a local velqi-desktop-android-0.2.4-arm64.tar.gz package)
 #   --repair          (Verify and repair an existing or interrupted installation)
 #   --dry-run         (Run preflight hardware/environment checks without modifying packages)
 set -euo pipefail
 
-VELQI_VERSION="0.2.3"
+VELQI_VERSION="0.2.4"
 RUNTIME="proot"
 BUNDLE_PATH=""
 REPAIR_MODE=0

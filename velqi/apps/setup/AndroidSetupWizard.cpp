@@ -254,7 +254,8 @@ void AndroidSetupWizard::buildStep6Theme() {
     });
     l->addWidget(seg);
 
-    auto *accRow = new QHBoxLayout();
+    auto *accRow = new QGridLayout();
+    int swatch=0;
     accRow->setSpacing(10);
     for (const auto &pr : Velqi::Theme::curatedAccents()) {
         auto *dot = new QPushButton(contentWidget());
@@ -264,9 +265,10 @@ void AndroidSetupWizard::buildStep6Theme() {
         dot->setStyleSheet(QStringLiteral("QPushButton { background: %1; border: 2px solid rgba(255,255,255,0.28); border-radius: 18px; }").arg(pr.hex));
         const QString hex = pr.hex;
         connect(dot, &QPushButton::clicked, this, [hex]() { Velqi::Theme::instance().setSeed(hex, true); });
-        accRow->addWidget(dot);
+        accRow->addWidget(dot,swatch/4,swatch%4);
+        ++swatch;
     }
-    accRow->addStretch(1);
+    accRow->setAlignment(Qt::AlignLeft);
     l->addLayout(accRow);
 }
 
@@ -290,11 +292,12 @@ void AndroidSetupWizard::buildStep7Wallpaper() {
         const QString fullPath = Velqi::Theme::wallpaperPath(wp.second);
         auto *btn = new QPushButton(contentWidget());
         btn->setCursor(Qt::PointingHandCursor);
-        btn->setMinimumSize(130, 86);
+        btn->setMinimumSize(96, 78);
+        btn->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
         QPixmap pm(fullPath);
         if (!pm.isNull()) {
             btn->setIcon(QIcon(pm.scaled(124, 72, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation)));
-            btn->setIconSize(QSize(124, 72));
+            btn->setIconSize(QSize(92, 60));
         } else {
             btn->setText(wp.first);
         }

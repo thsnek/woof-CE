@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # build-velqi-android-arm64.sh — Reproducible ARM64 (aarch64) Android Desktop release bundle builder
 # Produces:
-#   out/velqi-desktop-android-0.2.3-arm64.tar.gz (+ .sha256)
+#   out/velqi-desktop-android-0.2.4-arm64.tar.gz (+ .sha256)
 #   out/velqi-desktop-android-manifest.json
 # Works natively on ARM64 Linux or via Debian Bookworm ARM64 sysroot + qemu-aarch64-static on x86_64 hosts.
 set -euo pipefail
 
-VELQI_VERSION="0.2.3"
+VELQI_VERSION="0.2.4"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${VELQI_OUT_DIR:-${REPO_ROOT}/out}"
 SYSROOT="${VELQI_ARM64_SYSROOT:-/tmp/velqi-bookworm-arm64-sysroot}"
@@ -30,10 +30,11 @@ mkdir -p "$STAGE_ROOT"
 HOST_ARCH="$(uname -m)"
 if [ "$HOST_ARCH" = "aarch64" ] || [ "$HOST_ARCH" = "arm64" ]; then
     echo "[build-arm64] Native aarch64 host detected — compiling directly..."
+    gcc -O2 -shared -fPIC "$REPO_ROOT/velqi/tools/android-nss.c" -o "$STAGE_DIR/nss.so"
     BUILD_DIR="${STAGE_DIR}/build"
     cmake -S "${REPO_ROOT}/velqi" -B "$BUILD_DIR" -G Ninja \
         -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_INSTALL_PREFIX=/usr \
+        -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_RPATH=/usr/lib/velqi \
         -DVELQI_ENABLE_LTO=ON \
         -DVELQI_TESTS=ON
     cmake --build "$BUILD_DIR" -j"$(nproc)"
@@ -75,7 +76,7 @@ else
         export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
         cmake -S /tmp/velqi-src/velqi -B /tmp/velqi-build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_RPATH=/usr/lib/velqi \
             -DVELQI_ENABLE_LTO=OFF \
             -DVELQI_TESTS=ON
         cmake --build /tmp/velqi-build -j\$(nproc)
@@ -85,6 +86,8 @@ else
     "
 
     sudo cp -a "${SYSROOT}/tmp/velqi-stage/usr/"* "${STAGE_ROOT}/"
+    sudo chroot "$SYSROOT" gcc -O2 -shared -fPIC /tmp/velqi-src/velqi/tools/android-nss.c -o /tmp/nss.so
+    sudo cp "$SYSROOT/tmp/nss.so" "$STAGE_DIR/nss.so"
     sudo chown -R "$(id -u):$(id -g)" "$STAGE_ROOT"
 fi
 
@@ -111,6 +114,15 @@ done
 install -m 644 "${REPO_ROOT}/android/catalog-android.tsv" "${STAGE_ROOT}/share/velqi/catalog-android.tsv"
 install -m 644 "${REPO_ROOT}/android/dependencies.json" "${STAGE_ROOT}/share/velqi/dependencies.json"
 echo "${VELQI_VERSION}" > "${STAGE_ROOT}/share/velqi/version"
+
+install -Dm644 "$STAGE_DIR/nss.so" "$STAGE_ROOT/lib/aarch64-linux-gnu/libnss_velqi.so.2"
+# Private runtime dependencies travel with Velqi, outside dpkg-managed paths.
+libroot="$SYSROOT/usr/lib/aarch64-linux-gnu"
+if [[ "$HOST_ARCH" = aarch64 || "$HOST_ARCH" = arm64 ]]; then libroot=/usr/lib/aarch64-linux-gnu; fi
+for soname in libQt5Svg.so.5 libQt5X11Extras.so.5; do
+    install -Dm644 "$libroot/$soname" "$STAGE_ROOT/lib/velqi/$soname"
+done
+(cd "$STAGE_ROOT"; find bin lib share -type f ! -name components.sha256 -print0 | sort -z | xargs -0 sha256sum >share/velqi/components.sha256)
 
 # Verify every compiled ELF binary is genuine 64-bit ARM aarch64
 echo "[build-arm64] Verifying ARM64 ELF binaries..."
@@ -148,7 +160,7 @@ cat > "${OUT_DIR}/velqi-desktop-android-manifest.json" <<EOF
   "sha256": "${SHA256}",
   "elf_binaries_verified": ${ELF_COUNT},
   "built_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-  "release_notes": "Velqi Desktop 0.2.3 Android / Termux:X11 edition: native ARM64, Touch/Mouse live switching, Android Storage, PulseAudio integration, responsive portrait/landscape desktop."
+  "release_notes": "Velqi Desktop 0.2.4 Android / Termux:X11 edition: native ARM64, Touch/Mouse live switching, Android Storage, PulseAudio integration, responsive portrait/landscape desktop."
 }
 EOF
 

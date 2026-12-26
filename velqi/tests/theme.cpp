@@ -27,7 +27,11 @@ int main(int argc, char **argv) {
         theme.reload();
         if (theme.isDark() != dark || !qFuzzyCompare(theme.fontScale(), 1.15)) return 2;
         if (app.styleSheet().contains("font-family: \"#")) return 3;
-        button.setFocus();
+        window.activateWindow();
+        QTest::qWait(30);
+        combo.setFocus(Qt::TabFocusReason);
+        QTest::keyClick(&combo, Qt::Key_Backtab);
+        if (!button.hasFocus()) return 7;
         QTest::qWait(80);
         const auto focused = button.grab().toImage();
         QTest::keyClick(&button, Qt::Key_Tab);

@@ -48,10 +48,8 @@ protected:
         const auto &p = Velqi::Theme::instance().palette();
         const QColor accent = m_useTertiary ? p.tertiary : p.primary;
 
-        pt.setPen(QPen(p.outlineVariant, 1.0));
-        pt.setBrush(p.surfaceContainerLow);
-        pt.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 12, 12);
-
+        pt.setPen(QPen(p.outlineVariant,1));
+        pt.drawLine(16,height()-1,width()-16,height()-1);
         pt.drawPixmap(16, 17, Velqi::Icon::pixmap(m_icon, 18, p.onSurfaceVariant));
 
         pt.setFont(Velqi::Theme::instance().font(Velqi::TypeRole::TitleMedium));
@@ -60,13 +58,13 @@ protected:
 
         pt.setFont(Velqi::Theme::instance().font(Velqi::TypeRole::LabelMedium));
         pt.setPen(p.onSurfaceVariant);
-        pt.drawText(QRect(42, 34, 250, 16), Qt::AlignLeft | Qt::AlignVCenter, m_detail);
+        pt.drawText(QRect(16, 48, width()-32, 38), Qt::AlignLeft | Qt::TextWordWrap, m_detail);
 
         pt.setFont(Velqi::Theme::instance().font(Velqi::TypeRole::HeadlineLarge));
         pt.setPen(accent);
         pt.drawText(QRect(16, 12, width() - 32, 34), Qt::AlignRight | Qt::AlignVCenter, m_bigStat);
 
-        QRectF plot(16, 62, width() - 32, height() - 78);
+        QRectF plot(16, 86, width() - 32, height() - 102);
         QColor gridCol = p.outlineVariant;
         gridCol.setAlpha(110);
         pt.setPen(QPen(gridCol, 1.0, Qt::DashLine));

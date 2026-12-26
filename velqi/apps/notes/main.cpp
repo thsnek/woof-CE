@@ -37,6 +37,10 @@ public:
         auto *saveAsBtn = new Velqi::Button(QStringLiteral("Export"), Velqi::Button::Text, this);
         saveAsBtn->setMinimumHeight(28);
 
+        m_toggle=new Velqi::IconButton("list",38,18,Velqi::IconButton::Standard,this);
+        m_toggle->setToolTip("Show notes");
+        connect(m_toggle,&QAbstractButton::clicked,this,[this]{m_listing=!m_listing;adaptEditor();});
+        headerExtraLayout()->addWidget(m_toggle);
         headerExtraLayout()->addWidget(newBtn);
         headerExtraLayout()->addStretch(1);
         headerExtraLayout()->addWidget(monoChip);
@@ -48,7 +52,7 @@ public:
         root->setSpacing(0);
 
         auto *rail = new Velqi::Surface(Velqi::Surface::Low, 0, contentWidget());
-        rail->setFixedWidth(width()<640 ? 155 : 246);
+        rail->setFixedWidth(246);
         auto *rl = new QVBoxLayout(rail);
         rl->setContentsMargins(12, 10, 12, 12);
         rl->setSpacing(8);
@@ -99,7 +103,14 @@ public:
         m_editor->setStyleSheet(QStringLiteral("background: transparent; border: none; padding: 6px 0;"));
         swl->addWidget(m_editor, 1);
 
+        m_metaLbl->setWordWrap(true);
         root->addWidget(studioWrap, 1);
+        m_rail=rail;
+        m_div=div;
+        m_pane=studioWrap;
+        connect(m_list,&QListWidget::itemClicked,this,[this]{m_listing=false;adaptEditor();});
+        m_studio=swl;
+        adaptEditor();
 
         connect(newBtn, &QAbstractButton::clicked, this, &NotesWindow::createNote);
         connect(delBtn, &QAbstractButton::clicked, this, &NotesWindow::deleteCurrent);
@@ -174,7 +185,9 @@ private:
         m_editor->setPlainText(QString::fromUtf8(f.readAll()));
         m_editor->blockSignals(false);
         m_titleEdit->setText(QFileInfo(path).completeBaseName());
-        setHeaderTitle(m_titleEdit->text());
+        m_titleEdit->setCursorPosition(0);
+        m_listing=false;
+        adaptEditor();
         updateStats();
     }
 
@@ -207,7 +220,7 @@ private:
         if (newPath != m_currentPath && !QFile::exists(newPath)) {
             if (QFile::rename(m_currentPath, newPath)) {
                 m_currentPath = newPath;
-                setHeaderTitle(nt);
+                setWindowTitle(nt);
                 refreshList();
             }
         }
@@ -248,6 +261,28 @@ private:
     QString m_notesDir;
     QString m_currentPath;
     Velqi::SearchBar *m_search = nullptr;
+    Velqi::IconButton *m_toggle=nullptr;
+    QWidget *m_pane=nullptr,*m_div=nullptr;
+    bool m_listing=false;
+    QWidget *m_rail=nullptr;
+    QVBoxLayout *m_studio=nullptr;
+    void adaptEditor() {
+        if(!m_rail) return;
+        const bool narrow=width()<640;
+        m_toggle->setVisible(narrow);
+        m_toggle->setIconName(m_listing?"back":"list");
+        m_toggle->setToolTip(m_listing?"Return to note":"Show notes");
+        m_pane->setVisible(!narrow || !m_listing);
+        m_rail->setVisible(!narrow || m_listing);
+        m_div->setVisible(!narrow);
+        m_rail->setFixedWidth(narrow?qMax(1,contentWidget()->width()):246);
+        const int inset=narrow ? 12 : 32;
+        m_studio->setContentsMargins(inset,14,inset,12);
+    }
+    void resizeEvent(QResizeEvent *event) override {
+        Velqi::Window::resizeEvent(event);
+        adaptEditor();
+    }
     QListWidget *m_list = nullptr;
     QLineEdit *m_titleEdit = nullptr;
     QLabel *m_metaLbl = nullptr;

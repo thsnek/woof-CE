@@ -1,3 +1,5 @@
+#include <QComboBox>
+#include <QGridLayout>
 #include "VelqiPlatform.h"
 #include "VelqiTheme.h"
 #include "VelqiWidgets.h"
@@ -206,7 +208,7 @@ public:
     explicit TerminalWindow(const QString &workDir)
         : Velqi::Window(QStringLiteral("Terminal"), QStringLiteral("terminal"), QSize(820, 520)),
           m_workDir(workDir) {
-        setHeaderVisibleTitle(false);
+        setHeaderVisibleTitle(Velqi::Platform::instance().isAndroid());
 
         m_tabsLay = new QHBoxLayout();
         m_tabsLay->setContentsMargins(0, 0, 0, 0);
@@ -226,6 +228,11 @@ public:
             if (auto *p = currentPane()) p->writeBytes(QApplication::clipboard()->text().toUtf8());
         });
 
+        m_sessions=new QComboBox(this);
+        m_sessions->setAccessibleName("Terminal sessions");
+        m_sessions->setMaximumWidth(160);
+        connect(m_sessions,QOverload<int>::of(&QComboBox::activated),this,[this](int i){selectTab(i);});
+        headerExtraLayout()->addWidget(m_sessions);
         headerExtraLayout()->addLayout(m_tabsLay);
         headerExtraLayout()->addWidget(newTabBtn);
         headerExtraLayout()->addStretch(1);
@@ -241,7 +248,7 @@ public:
 
         // Touch-mode extra key bar (Esc, Tab, Ctrl+C, Ctrl+D, Arrows) for Android/touchscreen use
         m_touchBar = new Velqi::Surface(Velqi::Surface::Low, 0, contentWidget());
-        auto *tbl = new QHBoxLayout(m_touchBar);
+        auto *tbl = new QGridLayout(m_touchBar);
         tbl->setContentsMargins(8, 4, 8, 4);
         tbl->setSpacing(6);
         const QList<QPair<QString, QByteArray>> keys = {
@@ -257,12 +264,13 @@ public:
             connect(kb, &QAbstractButton::clicked, this, [this, seq]() {
                 if (auto *p = currentPane()) { p->writeBytes(seq); p->setFocus(); }
             });
-            tbl->addWidget(kb);
+            const int i=tbl->count();
+            tbl->addWidget(kb,i/4,i%4);
         }
-        tbl->addStretch(1);
-        m_touchBar->setVisible(Velqi::Platform::instance().isTouchMode());
+
+        m_touchBar->setVisible(!Velqi::Platform::instance().isStandaloneApk() && Velqi::Platform::instance().isTouchMode());
         connect(&Velqi::Platform::instance(), &Velqi::Platform::inputModeChanged, this, [this](Velqi::InputMode m) {
-            m_touchBar->setVisible(m == Velqi::InputMode::Touch);
+            m_touchBar->setVisible(!Velqi::Platform::instance().isStandaloneApk() && m == Velqi::InputMode::Touch);
         });
         lay->addWidget(m_touchBar);
 
@@ -280,6 +288,7 @@ private:
         auto *btn = new Velqi::Button(QStringLiteral("bash %1").arg(++m_tabCounter), Velqi::Button::Tonal, this);
         btn->setMinimumHeight(28);
         m_tabBtns.append(btn);
+        m_sessions->addItem(btn->text());
         m_tabsLay->addWidget(btn);
 
         connect(btn, &QAbstractButton::clicked, this, [this, pane]() {
@@ -292,6 +301,7 @@ private:
                 m_stack->removeWidget(pane);
                 pane->deleteLater();
                 m_tabBtns.removeAll(btn);
+                m_sessions->removeItem(i);
                 m_tabsLay->removeWidget(btn);
                 btn->deleteLater();
                 if (m_stack->count() == 0) close();
@@ -301,7 +311,20 @@ private:
         selectTab(idx);
     }
 
+    QComboBox *m_sessions=nullptr;
+    void layoutTabs() {
+        if(!m_sessions) return;
+        const bool compact=m_tabBtns.size()*110+230>width();
+        m_sessions->setVisible(compact);
+        for(auto *tab:m_tabBtns) tab->setVisible(!compact);
+    }
+    void resizeEvent(QResizeEvent *event) override {
+        Velqi::Window::resizeEvent(event);
+        layoutTabs();
+    }
     void selectTab(int idx) {
+        layoutTabs();
+        m_sessions->setCurrentIndex(idx);
         m_stack->setCurrentIndex(idx);
         for (int i = 0; i < m_tabBtns.size(); ++i)
             m_tabBtns[i]->setStyleRole(i == idx ? Velqi::Button::Filled : Velqi::Button::Tonal);
