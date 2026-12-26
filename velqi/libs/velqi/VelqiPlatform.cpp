@@ -4,6 +4,7 @@
 #include <QAbstractScrollArea>
 #include <QApplication>
 #include <QClipboard>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -78,7 +79,12 @@ void Platform::detectRuntime() {
                                   QFile::exists(QStringLiteral("/system/build.prop")) ||
                                   QFile::exists(QStringLiteral("/etc/velqi/android-runtime"));
 
-    if (envRuntime == QLatin1String("termux-native")) {
+    const QString envStandalone = qEnvironmentVariable("VELQI_STANDALONE_APK").trimmed().toLower();
+    if (envStandalone == QLatin1String("1") || envStandalone == QLatin1String("true") ||
+        envRuntime == QLatin1String("standalone-apk")) {
+        m_isAndroid = true;
+        m_runtime = RuntimeKind::StandaloneApk;
+    } else if (envRuntime == QLatin1String("termux-native")) {
         m_isAndroid = true;
         m_runtime = RuntimeKind::TermuxNative;
     } else if (envRuntime == QLatin1String("termux-proot") || envRuntime == QLatin1String("termux-x11")) {
@@ -100,6 +106,8 @@ void Platform::detectRuntime() {
 
 QString Platform::runtimeDisplayName() const {
     switch (m_runtime) {
+    case RuntimeKind::StandaloneApk:
+        return QStringLiteral("Android · Velqi Desktop Standalone APK (ARM64 PRoot + Embedded X11)");
     case RuntimeKind::TermuxNative:
         return QStringLiteral("Android · Termux Native + Termux:X11 (ARM64)");
     case RuntimeKind::TermuxPRoot:
@@ -108,6 +116,30 @@ QString Platform::runtimeDisplayName() const {
     default:
         return QStringLiteral("Velqi OS Desktop (Linux)");
     }
+}
+
+bool Platform::sendHostCommand(const QString &cmd, const QString &arg) const {
+    const QString ipcDir = qEnvironmentVariable("VELQI_HOST_IPC_DIR", QStringLiteral("/run/velqi/host-ipc"));
+    if (!QDir(ipcDir).exists()) {
+        if (!isStandaloneApk()) return false;
+        QDir().mkpath(ipcDir);
+    }
+    QJsonObject o;
+    o[QStringLiteral("cmd")] = cmd;
+    if (!arg.isEmpty()) o[QStringLiteral("arg")] = arg;
+    const QString stamp = QString::number(QDateTime::currentMSecsSinceEpoch());
+    const QString tmpPath = ipcDir + QStringLiteral("/.cmd-%1.tmp").arg(stamp);
+    const QString finalPath = ipcDir + QStringLiteral("/cmd-%1.json").arg(stamp);
+    QFile f(tmpPath);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
+    f.write(QJsonDocument(o).toJson(QJsonDocument::Compact));
+    f.flush();
+    f.close();
+    return QFile::rename(tmpPath, finalPath);
+}
+
+bool Platform::openAndroidAppSettings(const QString &section) const {
+    return sendHostCommand(QStringLiteral("open_app_settings"), section);
 }
 
 QString Platform::prefixPath() const {
@@ -380,12 +412,16 @@ QList<StorageFolder> Platform::androidStorageFolders() const {
 }
 
 bool Platform::requestAndroidStorageSetup() const {
+    if (isStandaloneApk())
+        return sendHostCommand(QStringLiteral("open_app_settings"), QStringLiteral("storage"));
     if (cmdExists(QStringLiteral("termux-setup-storage")))
         return QProcess::startDetached(QStringLiteral("termux-setup-storage"), {});
     return false;
 }
 
 bool Platform::toggleVirtualKeyboard() const {
+    if (isStandaloneApk())
+        return sendHostCommand(QStringLiteral("toggle_keyboard"));
     if (cmdExists(QStringLiteral("velqi-android-osk")))
         return QProcess::startDetached(QStringLiteral("velqi-android-osk"), {QStringLiteral("toggle")});
     if (cmdExists(QStringLiteral("onboard")))
@@ -394,6 +430,7 @@ bool Platform::toggleVirtualKeyboard() const {
 }
 
 bool Platform::clipboardBridgeAvailable() const {
+    if (isStandaloneApk()) return true;
     return cmdExists(QStringLiteral("termux-clipboard-get")) || cmdExists(QStringLiteral("velqi-android-clipboard"));
 }
 
@@ -524,6 +561,15 @@ QString Platform::androidProperty(const QString &prop) const {
         const QString v = runSimpleCmd(QStringLiteral("getprop"), {prop}, 1000);
         if (!v.isEmpty()) return v;
     }
+    QFile devInfo(QStringLiteral("/run/velqi/device-info.env"));
+    if (devInfo.open(QIODevice::ReadOnly)) {
+        const QString prefix = prop + QLatin1Char('=');
+        while (!devInfo.atEnd()) {
+            const QString ln = QString::fromUtf8(devInfo.readLine()).trimmed();
+            if (ln.startsWith(prefix))
+                return ln.mid(prefix.size()).trimmed();
+        }
+    }
     const QString envOverride = qEnvironmentVariable(("VELQI_MOCK_" + prop).toUpper().replace('.', '_').toUtf8().constData());
     if (!envOverride.isEmpty()) return envOverride;
     return QString();
@@ -571,6 +617,11 @@ QString Platform::graphicsRenderer() const {
 }
 
 QString Platform::androidBatterySummary() const {
+    QFile batFile(QStringLiteral("/run/velqi/battery.txt"));
+    if (batFile.open(QIODevice::ReadOnly)) {
+        const QString s = QString::fromUtf8(batFile.readAll()).trimmed();
+        if (!s.isEmpty()) return s;
+    }
     if (cmdExists(QStringLiteral("termux-battery-status"))) {
         int rc = -1;
         const QString raw = runSimpleCmd(QStringLiteral("termux-battery-status"), {}, 2000, &rc);

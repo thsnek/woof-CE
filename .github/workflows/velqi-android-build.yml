@@ -1,19 +1,24 @@
-name: Build Velqi Desktop Android (ARM64)
+name: Build Velqi Desktop Android (Termux:X11 & Standalone APK)
 
 on:
   push:
-    branches: [velqi-android]
+    branches: [velqi-android, velqi-android-apk]
     paths:
       - 'velqi/**'
       - 'android/**'
+      - 'android-app/**'
       - 'scripts/build-velqi-android-arm64.sh'
+      - 'scripts/build-velqi-android-runtime.sh'
       - '.github/workflows/velqi-android-build.yml'
   pull_request:
     branches: [testing, main]
     paths:
       - 'velqi/**'
       - 'android/**'
+      - 'android-app/**'
       - 'scripts/build-velqi-android-arm64.sh'
+      - 'scripts/build-velqi-android-runtime.sh'
+      - '.github/workflows/velqi-android-build.yml'
   workflow_dispatch:
 
 jobs:
@@ -33,23 +38,63 @@ jobs:
 
       - name: Lint Android scripts & run host regression tests
         run: |
-          for f in android/*.sh android/velqi-*; do
+          for f in android/*.sh android/velqi-* scripts/build-velqi-android-*.sh android-app/scripts/*.sh; do
             bash -n "$f"
           done
           cmake -S velqi -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DVELQI_TESTS=ON
           cmake --build build-host -j"$(nproc)"
           ctest --test-dir build-host --output-on-failure
 
-      - name: Build and verify ARM64 (aarch64) Android package
+      - name: Build and verify ARM64 (aarch64) Termux:X11 Desktop overlay
         run: |
           chmod +x scripts/build-velqi-android-arm64.sh
           ./scripts/build-velqi-android-arm64.sh
 
-      - name: Upload ARM64 Android release bundle
+      - name: Build Standalone APK ARM64 Linux Runtime tarball
+        run: |
+          chmod +x scripts/build-velqi-android-runtime.sh
+          ./scripts/build-velqi-android-runtime.sh
+
+      - name: Upload ARM64 Desktop Overlay & Standalone Runtime
         uses: actions/upload-artifact@v4
         with:
-          name: velqi-desktop-android-0.2.1-arm64
+          name: velqi-desktop-android-0.2.1-arm64-runtime
           path: |
             out/velqi-desktop-android-0.2.1-arm64.tar.gz
             out/velqi-desktop-android-0.2.1-arm64.tar.gz.sha256
             out/velqi-desktop-android-manifest.json
+            out/velqi-android-runtime-0.2.1-arm64.tar.gz
+            out/velqi-android-runtime-0.2.1-arm64.tar.gz.sha256
+            out/velqi-android-apk-manifest.json
+
+  build-standalone-apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Android SDK 36, Build-Tools 36, NDK, and CMake
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          NDK_PKG="$("${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --list 2>&1 | grep -oE 'ndk;2[789]\.[0-9]+\.[0-9]+' | sort -V | tail -n 1)"
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-36" "build-tools;36.0.0" "cmake;3.22.1" "${NDK_PKG}"
+
+      - name: Build 16KB-aligned ARM64 PRoot, run unit tests, and assemble APK
+        run: |
+          chmod +x android-app/scripts/build-proot-ndk.sh android-app/scripts/build-apk.sh
+          ./android-app/scripts/build-apk.sh
+
+      - name: Upload Standalone ARM64 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: velqi-desktop-0.2.1-arm64-apk
+          path: |
+            out/velqi-desktop-0.2.1-arm64.apk
+            out/velqi-desktop-0.2.1-arm64.apk.sha256

@@ -22,7 +22,8 @@ enum class InputMode {
 enum class RuntimeKind {
     PC,
     TermuxNative,
-    TermuxPRoot
+    TermuxPRoot,
+    StandaloneApk
 };
 
 struct StorageFolder {
@@ -50,12 +51,15 @@ public:
 
     // Runtime & environment detection
     bool isAndroid() const { return m_isAndroid; }
+    bool isStandaloneApk() const { return m_runtime == RuntimeKind::StandaloneApk; }
     RuntimeKind runtimeKind() const { return m_runtime; }
     QString runtimeDisplayName() const;
     QString prefixPath() const;
     QString shareDir() const;
     QString configDir() const;
     QString stateDir() const;
+    bool sendHostCommand(const QString &cmd, const QString &arg = QString()) const;
+    bool openAndroidAppSettings(const QString &section = QString()) const;
 
     // Input mode (Touch vs Mouse) — live-switched & persisted
     InputMode inputMode() const { return m_inputMode; }

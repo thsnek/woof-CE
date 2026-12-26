@@ -1,0 +1,2 @@
+-keep class dev.velqios.desktop.runtime.DisplayBridge { *; }
+-keep class dev.velqios.desktop.runtime.AudioBridge { *; }
