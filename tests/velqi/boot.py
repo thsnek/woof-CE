@@ -51,6 +51,7 @@ class Monitor:
     def __init__(self, sock, dest):
         self.stream = sock.makefile("rwb", buffering=0)
         self.dest = dest
+        self.events = set()
         self.read()
         self.execute("qmp_capabilities")
 
@@ -61,6 +62,8 @@ class Monitor:
         self.stream.write(json.dumps(dict(execute=command, arguments=args)).encode()+b"\n")
         while True:
             response = self.read()
+            if "event" in response:
+                self.events.add(response["event"])
             if "error" in response:
                 raise RuntimeError(response)
             if "return" in response:
@@ -112,11 +115,12 @@ def boot(disk, dest, iso=None, firmware=None):
                 "-drive",f"file={disk},format=qcow2,if=ide","-serial",f"file:{dest}/{disk.stem}-{'live' if iso else 'disk'}.log"]
         if iso:
             args.extend(["-cdrom",str(iso),"-boot","d"])
-        if firmware:
+        else:
             serial = str(Path(temp)/"serial")
             log = dest/(disk.stem+"-disk.log")
             args[-2:] = ["-chardev", f"socket,id=console,path={serial},server=on,wait=off,logfile={log}",
                          "-serial", "chardev:console"]
+        if firmware:
             variables = Path(temp)/"vars.fd"
             shutil.copyfile(firmware.replace("_CODE_", "_VARS_"), variables)
             args.extend(["-drive",f"if=pflash,unit=0,format=raw,readonly=on,file={firmware}",
@@ -135,10 +139,52 @@ def boot(disk, dest, iso=None, firmware=None):
                         time.sleep(.1)
                 monitor = Monitor(sock, dest)
                 monitor.serial = str(Path(temp)/"serial")
+                monitor.process = proc
                 yield monitor
             finally:
                 proc.terminate()
                 proc.wait(timeout=20)
+
+
+def power_check(vm):
+    for action in ("restart", "shut"):
+        with socket.socket(socket.AF_UNIX) as tty:
+            tty.settimeout(10)
+            tty.connect(vm.serial)
+            tty.sendall(b"\r")
+            time.sleep(1)
+            tty.sendall(b"export HOME=/root PATH=/usr/sbin:/usr/bin:/sbin:/bin DISPLAY=:0; "
+                        b"cat /proc/sys/kernel/random/boot_id /etc/rc.d/PUPSTATE; "
+                        b"mkdir -p /root/.config/velqi; cd /root/.config/velqi; "
+                        b"cat theme.conf; echo READY_FOR_POWER\r")
+            output = b""
+            while b"\nREADY_FOR_POWER" not in output:
+                chunk = tty.recv(8192)
+                if not chunk:
+                    raise RuntimeError("Lost serial console")
+                output += chunk
+            print(output.decode(errors="replace"), flush=True)
+            if action == "restart":
+                tty.sendall(b"printf '[General]\\nfont_scale=1.05\\n' >theme.conf; sync\r")
+                time.sleep(2)
+            else:
+                persisted = b"font_scale=1.05" in output
+            tty.sendall(b"velqi-notify --power-menu\r")
+            vm.wait("menu-"+action, "restart", 25)
+            word = next(w for w in vm.words if w["text"].lower() == action)
+            vm.click(int(word["left"])//2+10, int(word["top"])//2+5)
+        if action == "restart":
+            vm.wait("restarting", "", 15)
+            vm.wait("restarted", "first-time setup")
+            if "RESET" not in vm.events:
+                raise RuntimeError("No guest reset observed")
+        else:
+            vm.process.wait(timeout=60)
+            if vm.process.returncode:
+                raise RuntimeError("QEMU exited abnormally")
+            print("Guest shut down. Theme preference persisted:", persisted)
+            if not persisted:
+                raise RuntimeError("Preference lost on restart")
 
 
 def main():
@@ -182,6 +228,7 @@ def main():
         subprocess.run(["qemu-img","check",disk],check=True)
         with boot(disk,dest) as vm:
             vm.wait("disk-only","first-time setup")
+            power_check(vm)
     try:
         with boot(opts.qcow2,dest,firmware="/usr/share/OVMF/OVMF_CODE_4M.fd") as vm:
             try:
