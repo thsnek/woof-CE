@@ -2,11 +2,11 @@
   <img src="velqi/assets/icons/app-velqi.svg" width="104" alt="" />
 </p>
 
-<h1 align="center">Velqi OS 0.2.1</h1>
+<h1 align="center">Velqi OS</h1>
 
 <p align="center">
   A lightweight Linux distribution with a native C++ and Qt desktop.<br />
-  <strong>Pre-alpha</strong> &nbsp; · &nbsp; x86_64 and x86 &nbsp; · &nbsp; Based on Puppy Linux
+  <strong>Android beta</strong> &nbsp; · &nbsp; <strong>PC pre-alpha</strong> &nbsp; · &nbsp; Based on Puppy Linux
 </p>
 
 <p align="center">
@@ -19,17 +19,24 @@
 </p>
 
 > [!WARNING]
-> Velqi OS is fully vibecoded (AI-generated) and currently in
-> pre-alpha. It may contain bugs, security vulnerabilities,
-> and stability issues. Testing in a virtual machine is
-> strongly recommended. Do not use it as your primary OS
-> or store important data without backups.
+> Velqi OS is fully vibecoded (AI-generated). Android is in beta;
+> PC builds are pre-alpha. Expect bugs, security vulnerabilities
+> and stability issues. Back up your data, and test PC builds in
+> a virtual machine first.
 
 [![Velqi OS in dark mode with the application launcher open above the shelf](.github/readme/launcher.webp)](.github/readme/launcher.webp)
 
-Velqi OS is a bootable fork of Puppy Linux for PCs and virtual machines. The desktop, shelf, launcher and Quick Settings share a single process. Open Files, take notes or use the terminal, then switch themes and match the desktop colors to your wallpaper.
+Velqi OS is a fork of Puppy Linux that runs on Android phones (recommended) and as a bootable system for PCs and virtual machines. The desktop, shelf, launcher and Quick Settings share a single process. Open Files, take notes or use the terminal, then switch themes and match the desktop colors to your wallpaper.
 
 ## Downloads
+
+### Android · ARM64 — Recommended · Beta
+
+[VelqiOS Desktop 0.2.4 (build 206)](https://github.com/thsnek/velqios/releases/tag/android-v0.2.4) is the main target: developed and tested daily on a real phone, no root required. Install the [APK · 42.0 MB](https://github.com/thsnek/velqios/releases/download/android-v0.2.4/velqi-desktop-0.2.4-arm64-206.apk) (Android 10+); first setup downloads the ~366 MB Linux runtime. Signed OTA updates with rollback and repair are built into Velqi Settings. A Termux + Termux:X11 edition is also available — see the [Android install guide](docs/android/INSTALL.md).
+
+### PC · x86_64 and x86 — Pre-alpha
+
+PC builds are QEMU-tested only; physical hardware compatibility is unverified and the installer erases the destination disk. Try them in a VM.
 
 [Velqi OS 0.2.1 Revision 2](https://github.com/thsnek/velqios/releases/tag/v0.2.1-r2) is an early pre-alpha based on Puppy Linux’s Woof-CE and Debian 12 (Bookworm). Both editions use Linux 6.18.71, Qt 5, X11 and Openbox.
 
@@ -100,11 +107,11 @@ Both architectures passed graphical installation, independent BIOS boot, restart
 
 | Edition | How it runs | Status |
 | :--- | :--- | :--- |
-| **Velqi OS** | Bootable Linux distribution for PCs and virtual machines | Pre-alpha |
-| **VelqiOS Desktop** | [Standalone ARM64 APK](docs/android/APK_INSTALL_AND_RECOVERY.md) or [Termux:X11](docs/android/INSTALL.md) | 0.2.3 early pre-alpha |
+| **Velqi OS (PC)** | Bootable Linux distribution for PCs and virtual machines | 0.2.1 pre-alpha |
+| **VelqiOS Desktop (Android)** | [Standalone ARM64 APK](docs/android/APK_INSTALL_AND_RECOVERY.md) or [Termux:X11](docs/android/INSTALL.md) | 0.2.4 beta (build 206) |
 | **Velqi Web** | The full OS in a browser through emulation | Planned |
 
-Only x86_64 and x86 images are available in 0.2.1.
+Android ARM64 is the primary target; PC images are x86_64 and x86.
 
 ## Build from source
 
