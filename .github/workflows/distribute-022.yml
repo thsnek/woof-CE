@@ -1,0 +1,19 @@
+name: Velqi Android release staging
+on:
+  push:
+    branches: [android-022-distribution]
+    paths: [.github/workflows/distribute-022.yml]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: thsnek/velqios
+    steps:
+      - run: |
+          set -euo pipefail
+          gh release view v0.2.1 --json tagName
+          gh release view v0.2.1-r2 --json tagName
