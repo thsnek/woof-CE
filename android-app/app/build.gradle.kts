@@ -13,7 +13,7 @@ android {
         applicationId = "dev.velqios.desktop.mobile"
         minSdk = 29
         targetSdk = 36
-        versionCode = 205
+        versionCode = 206
         versionName = "0.2.4"
 
         ndk {
