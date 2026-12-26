@@ -201,10 +201,10 @@ def main():
         subprocess.run(["qemu-img","create","-f","qcow2",disk,"8G"],check=True)
         with boot(disk,dest,iso=opts.iso) as vm:
             vm.wait("live","temporary session")
-            # Try has initial focus. Reach Install using the keyboard so
-            # the test also covers guests whose tablet initializes late.
-            vm.key("tab")
-            vm.key("spc")
+            # Avoid sending Tab while Openbox is still transferring focus.
+            # Selecting Try here would dismiss the window and skip installation.
+            time.sleep(2)
+            vm.click(*button(vm.image))
             try:
                 vm.wait("installer","system memory",20)
             except TimeoutError:
