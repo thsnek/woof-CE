@@ -109,7 +109,7 @@ object SessionManager {
                     lastServerClip = text
                     runCatching {
                         val cm = appContext.getSystemService(ClipboardManager::class.java)
-                        cm?.setPrimaryClip(ClipData.newPlainText("Velqi Desktop", text))
+                        cm?.setPrimaryClip(ClipData.newPlainText("VelqiOS Desktop", text))
                     }
                 }
             })
@@ -176,7 +176,7 @@ object SessionManager {
             statusDetail = "Starting ARM64 Linux runtime & X11 display...",
             startedAtMs = System.currentTimeMillis()
         )
-        appendLog("Launching Velqi Desktop (${desiredW}x${desiredH})...")
+        appendLog("Launching VelqiOS Desktop (${desiredW}x${desiredH})...")
 
         // Start Host IPC watcher
         hostIpc?.stop()
@@ -295,7 +295,7 @@ object SessionManager {
     fun stopSession() {
         userRequestedStop.set(true)
         running.set(false)
-        appendLog("Stopping Velqi Desktop session...")
+        appendLog("Stopping VelqiOS Desktop session...")
         runCatching { prootProcess?.destroy() }
         runCatching {
             val p = prootProcess

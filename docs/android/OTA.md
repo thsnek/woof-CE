@@ -35,7 +35,7 @@ The full archive is for first setup. An installed standalone desktop uses a patc
 
 ```sh
 python3 scripts/ota/sign-android.py runtime-assets.txt /secure/ota.pem feeds \
-  --version 0.2.2 --code 202 --extracted "$(jq -r .runtime.extracted_bytes velqi-android-apk-manifest.json)" \
+  --version 0.2.2 --code 203 --extracted "$(jq -r .runtime.extracted_bytes velqi-android-apk-manifest.json)" \
   --channel stable --notes "Android desktop and runtime fixes"
 jq -r .payload feeds/stable.json | base64 -d > payload
 jq -r .signature feeds/stable.json | base64 -d > signature

@@ -242,7 +242,7 @@ sudo touch "${SYSROOT_BASE}/.velqi-runtime-ready"
 cat > "${OUT_DIR}/velqi-android-apk-manifest.json" <<EOF
 {
   "version": "${VELQI_VERSION}",
-  "version_code": 202,
+  "version_code": 203,
   "package_name": "dev.velqios.desktop.mobile",
   "arch": "arm64-v8a",
   "min_sdk": 29,
@@ -263,7 +263,7 @@ cat > "${OUT_DIR}/velqi-android-apk-manifest.json" <<EOF
   },
   "apk": {
     "version": "${VELQI_VERSION}",
-    "version_code": 202,
+    "version_code": 203,
     "filename": "velqi-desktop-${VELQI_VERSION}-arm64.apk",
     "url": "https://github.com/thsnek/velqios/releases/download/android-v${VELQI_VERSION}/velqi-desktop-${VELQI_VERSION}-arm64.apk"
   },

@@ -104,7 +104,7 @@ enum class SettingsSection(
     REPAIR("repair", "Repair installation", "Verify runtime integrity or reinstall cleanly", Icons.Outlined.Build),
     BACKUP("backup", "Export & restore user data", "Backup or restore /root personal files & configs", Icons.Outlined.Backup),
     RESET("reset", "Reset runtime", "Wipe runtime environment with confirmation", Icons.Outlined.RestartAlt),
-    ABOUT("about", "About Velqi Desktop", "Version, device capabilities, licenses", Icons.Outlined.Info);
+    ABOUT("about", "About VelqiOS Desktop", "Version, device capabilities, licenses", Icons.Outlined.Info);
 
     companion object {
         fun fromId(id: String?): SettingsSection? = entries.firstOrNull { it.id == id }
@@ -139,7 +139,7 @@ fun AppSettingsRoot(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text(activeSection?.title ?: "Velqi Desktop App Settings") },
+                title = { Text(activeSection?.title ?: "VelqiOS Desktop settings") },
                 navigationIcon = {
                     IconButton(onClick = {
                         if (activeSection != null) activeSection = null else onBack()
@@ -339,7 +339,7 @@ private fun AudioClipboardSection(snap: dev.velqios.desktop.data.VelqiSettingsSn
             prefs.audioEnabled = it; onChanged()
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        SettingSwitch("Bidirectional clipboard sync", "Synchronize UTF-8 clipboard text between Android and Velqi Desktop", snap.clipboardSyncEnabled) {
+        SettingSwitch("Bidirectional clipboard sync", "Synchronize UTF-8 clipboard text between Android and VelqiOS Desktop", snap.clipboardSyncEnabled) {
             prefs.clipboardSyncEnabled = it; onChanged()
         }
     }
@@ -550,7 +550,7 @@ private fun RepairSection(
 
     SettingsCard("Verify & repair installation") {
         if (issues.isEmpty()) {
-            Text("All core PRoot, X11, and Velqi Desktop components are intact.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+            Text("All core PRoot, X11, and VelqiOS Desktop components are intact.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
         } else {
             issues.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
         }
@@ -697,8 +697,8 @@ private fun ResetSection(context: Context, prefs: VelqiPrefs, onLaunchSetup: () 
 @Composable
 private fun AboutSection(context: Context, snap: dev.velqios.desktop.data.VelqiSettingsSnapshot) {
     val hw = remember { DeviceProbe.probeHardware(context) }
-    SettingsCard("Velqi Desktop") {
-        InfoRow("Application", "Velqi Desktop ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+    SettingsCard("VelqiOS Desktop") {
+        InfoRow("Application", "VelqiOS Desktop ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         InfoRow("Package ID", BuildConfig.APPLICATION_ID)
         InfoRow("Runtime Version", snap.runtimeVersion.ifBlank { "Not installed" })
         InfoRow("Device", "${hw.manufacturer} ${hw.model} (${hw.socModel})")
@@ -708,7 +708,7 @@ private fun AboutSection(context: Context, snap: dev.velqios.desktop.data.VelqiS
     }
     SettingsCard("Open-source licenses") {
         Text(
-            "Velqi Desktop shares its native C++17/Qt5 desktop components with Velqi OS 0.2.1. " +
+            "VelqiOS Desktop shares its native C++17/Qt5 desktop components with Velqi OS 0.2.1. " +
                 "Bundled runtime components include PRoot (GPL-2.0-or-later), talloc (LGPL-3.0-or-later), " +
                 "Debian 12 ARM64, TigerVNC X11 server, Openbox, PulseAudio, and Firefox ESR.",
             style = MaterialTheme.typography.bodyMedium,

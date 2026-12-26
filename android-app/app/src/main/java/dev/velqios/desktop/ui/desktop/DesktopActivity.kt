@@ -79,7 +79,7 @@ import dev.velqios.desktop.ui.theme.VelqiAndroidTheme
 /**
  * Main LAUNCHER Activity.
  * - First run: routes directly to SetupActivity.
- * - After setup: launches or resumes Velqi Desktop immediately with zero dashboard friction.
+ * - After setup: launches or resumes VelqiOS Desktop immediately with zero dashboard friction.
  * - Handles rotation via dynamic X11 RandR resize without restarting the session or closing apps.
  */
 class DesktopActivity : ComponentActivity() {
@@ -344,16 +344,16 @@ class DesktopActivity : ComponentActivity() {
                             ) {
                                 Icon(
                                     painter = painterResource(R.drawable.ic_velqi_logo),
-                                    contentDescription = "Velqi Desktop",
+                                    contentDescription = "VelqiOS Desktop",
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(32.dp)
                                 )
                                 Column {
                                     Text(
                                         text = when (sessionState.phase) {
-                                            SessionPhase.ERROR -> "Velqi Desktop could not start"
-                                            SessionPhase.RECOVERING -> "Recovering Velqi Desktop"
-                                            else -> "Starting Velqi Desktop"
+                                            SessionPhase.ERROR -> "VelqiOS Desktop could not start"
+                                            SessionPhase.RECOVERING -> "Recovering VelqiOS Desktop"
+                                            else -> "Starting VelqiOS Desktop"
                                         },
                                         style = MaterialTheme.typography.titleLarge,
                                         color = MaterialTheme.colorScheme.onSurface

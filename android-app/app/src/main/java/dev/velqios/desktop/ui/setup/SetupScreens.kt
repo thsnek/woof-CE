@@ -261,11 +261,11 @@ private fun WelcomeStep() {
     Spacer(modifier = Modifier.height(8.dp))
     Icon(
         painter = painterResource(R.drawable.ic_velqi_logo),
-        contentDescription = "Velqi Desktop",
+        contentDescription = "VelqiOS Desktop",
         tint = MaterialTheme.colorScheme.primary,
         modifier = Modifier.size(56.dp)
     )
-    Text("Welcome to Velqi Desktop", style = MaterialTheme.typography.headlineLarge)
+    Text("Welcome to VelqiOS Desktop", style = MaterialTheme.typography.headlineLarge)
     Text(
         "A standalone, rootless ARM64 Linux desktop environment designed for Android phones, tablets, and external displays.",
         style = MaterialTheme.typography.bodyLarge,
@@ -275,7 +275,7 @@ private fun WelcomeStep() {
         BulletLine("Native ARM64 execution via bundled PRoot — no QEMU or CPU emulation")
         BulletLine("Embedded X11 display engine and PulseAudio bridge — no external Termux or Termux:X11 required")
         BulletLine("Full Velqi OS 0.2.2 desktop, Firefox ESR, Files, Terminal, Store, and Settings")
-        BulletLine("Direct launch into your desktop every time you tap the Velqi Desktop icon")
+        BulletLine("Direct launch into your desktop every time you tap the VelqiOS Desktop icon")
     }
 }
 
@@ -283,7 +283,7 @@ private fun WelcomeStep() {
 private fun DeviceCompatibilityStep(hw: DeviceHardwareInfo) {
     Text("Device compatibility", style = MaterialTheme.typography.headlineMedium)
     Text(
-        "Velqi Desktop inspects real device capabilities before downloading the ARM64 Linux runtime. Minimum targets are provisional until verified on more devices.",
+        "VelqiOS Desktop inspects real device capabilities before downloading the ARM64 Linux runtime. Minimum targets are provisional until verified on more devices.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
@@ -335,13 +335,13 @@ private fun DeviceCompatibilityStep(hw: DeviceHardwareInfo) {
 private fun StorageAndRuntimeStep(hw: DeviceHardwareInfo) {
     Text("Storage & runtime", style = MaterialTheme.typography.headlineMedium)
     Text(
-        "Velqi Desktop downloads its ARM64 Linux userspace runtime once from GitHub Releases. After installation, the desktop runs completely offline.",
+        "VelqiOS Desktop downloads its ARM64 Linux userspace runtime once from GitHub Releases. After installation, the desktop runs completely offline.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
     SetupInfoCard("Runtime package breakdown") {
         BulletLine("Distribution source: GitHub Releases (no dedicated server or account)")
-        BulletLine("Includes: Debian 12 ARM64 base, Xtigervnc X11 server, Openbox, Qt5, PulseAudio, Firefox ESR, and Velqi Desktop 0.2.2")
+        BulletLine("Includes: Debian 12 ARM64 base, Xtigervnc X11 server, Openbox, Qt5, PulseAudio, Firefox ESR, and VelqiOS Desktop 0.2.2")
         BulletLine("Integrity: Mandatory SHA-256 checksum verification before extraction")
         BulletLine("Free space available now: ${DeviceProbe.formatBytes(hw.freeStorageBytes)} (2 GB+ recommended)")
         BulletLine("Offline recovery: You can also import a pre-downloaded .tar.gz runtime file on the install screen")
@@ -359,14 +359,14 @@ private fun PermissionsStep(
 ) {
     Text("Permissions & Android settings", style = MaterialTheme.typography.headlineMedium)
     Text(
-        "Velqi Desktop requests permissions only when needed. Root access and accessibility services are never required. Optional permissions can be skipped.",
+        "VelqiOS Desktop requests permissions only when needed. Root access and accessibility services are never required. Optional permissions can be skipped.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
 
     PermissionCard(
         title = "Notifications (Recommended)",
-        explanation = "Displays the persistent session notification with Resume and Stop controls while Velqi Desktop runs.",
+        explanation = "Displays the persistent session notification with Resume and Stop controls while VelqiOS Desktop runs.",
         granted = permissions.notificationsGranted,
         actionLabel = "Allow",
         onAction = onRequestNotifications
@@ -468,7 +468,7 @@ private fun DisplayAndOrientationStep(
 ) {
     Text("Display & orientation", style = MaterialTheme.typography.headlineMedium)
     Text(
-        "Velqi Desktop supports both portrait and landscape orientations dynamically. Rotating your device resizes the desktop live without closing open apps.",
+        "VelqiOS Desktop supports both portrait and landscape orientations dynamically. Rotating your device resizes the desktop live without closing open apps.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
@@ -623,15 +623,15 @@ private fun CompletionStep(inputMode: InputModePref, orientation: OrientationPre
         tint = MaterialTheme.colorScheme.primary,
         modifier = Modifier.size(48.dp)
     )
-    Text("Velqi Desktop is ready", style = MaterialTheme.typography.headlineLarge)
+    Text("VelqiOS Desktop is ready", style = MaterialTheme.typography.headlineLarge)
     Text(
-        "From now on, tapping the Velqi Desktop launcher icon opens or resumes your desktop directly.",
+        "From now on, tapping the VelqiOS Desktop launcher icon opens or resumes your desktop directly.",
         style = MaterialTheme.typography.bodyLarge,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
     SetupInfoCard("Quick tips") {
         BulletLine("Default input mode: ${inputMode.label} · Orientation: ${orientation.label}")
-        BulletLine("Long-press the Velqi Desktop icon on your Android home screen and choose \"App settings\" to adjust Android options anytime")
+        BulletLine("Long-press the VelqiOS Desktop icon on your Android home screen and choose \"App settings\" to adjust Android options anytime")
         BulletLine("You can also open Android App Settings directly from inside Linux Settings → Session & Android")
         BulletLine("Use the bottom-right keyboard pill on the desktop to toggle IME, sticky Ctrl/Alt/Super keys, or switch Touch/Trackpad/Mouse live")
     }

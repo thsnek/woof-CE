@@ -32,7 +32,7 @@ enum class InstallStage(val stepIndex: Int, val label: String) {
     DOWNLOADING(2, "Downloading ARM64 Linux runtime"),
     VERIFYING(3, "Verifying SHA-256 checksum"),
     EXTRACTING(4, "Extracting runtime filesystem"),
-    CONFIGURING(5, "Configuring Velqi Desktop"),
+    CONFIGURING(5, "Configuring VelqiOS Desktop"),
     COMPLETE(6, "Installation complete"),
     FAILED(-1, "Installation paused with error")
 }
@@ -204,7 +204,7 @@ class RuntimeInstaller(
             finalizeConfiguration(manifest.runtime.version, onProgress)
             archiveFile.delete()
             saveCheckpoint(InstallStage.COMPLETE, "", manifest.runtime.sha256, manifest.runtime.version)
-            onProgress(InstallProgress(InstallStage.COMPLETE, "Velqi Desktop ${manifest.runtime.version} is ready.", 1f))
+            onProgress(InstallProgress(InstallStage.COMPLETE, "VelqiOS Desktop ${manifest.runtime.version} is ready.", 1f))
             Result.success(Unit)
         } catch (ce: CancellationException) {
             throw ce
@@ -283,7 +283,7 @@ class RuntimeInstaller(
             finalizeConfiguration(File(paths.rootfsDir,"etc/velqi/version").readText().trim(), onProgress)
             localFile.delete()
             saveCheckpoint(InstallStage.COMPLETE, "", expectedSha256.orEmpty(), prefs.runtimeVersion)
-            onProgress(InstallProgress(InstallStage.COMPLETE, "Velqi Desktop runtime installed.", 1f))
+            onProgress(InstallProgress(InstallStage.COMPLETE, "VelqiOS Desktop runtime installed.", 1f))
             Result.success(Unit)
         } catch (ce: CancellationException) {
             throw ce
