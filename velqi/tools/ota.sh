@@ -18,7 +18,11 @@ ota_fetch() (
            openssl dgst -sha256 -verify "$ota_dir/ota.pem" -signature "$tmp/signature" "$tmp/data" >/dev/null; then
             jq -e --arg c "$ota_channel" --arg target "$target" '
               select(.schema==1 and .channel==$c and .expires > now) |
-              .targets[$target] | select(.target==$target and (.version|test("^[0-9]+([.][0-9]+){2,3}$")) and
+              .targets[$target] |
+              if $target=="standalone-arm64" then
+                select(.package_name=="dev.velqios.desktop.mobile" and .arch=="arm64-v8a") |
+                .artifacts={patch:.patch,apk:.apk}
+              else . end | select(.target==$target and (.version|test("^[0-9]+([.][0-9]+){2,3}$")) and
               (.artifacts|length)>0 and all(.artifacts[];
               (.filename|test("^[a-zA-Z0-9][a-zA-Z0-9._+-]*$")) and
               (.url|startswith("https://github.com/thsnek/velqios/releases/download/")) and
@@ -39,7 +43,7 @@ ota_newer() {
 ota_download() {
     local url="$1" hash="$2" dest="$3" part="${3}.$2.part"
     if [ ! -f "$part" ] || ! echo "$hash  $part" | sha256sum -c - >/dev/null 2>&1; then
-        curl --proto '=https' --proto-redir '=https' -fL --retry 3 --connect-timeout 15 -C - -o "$part" "$url" || return 1
+        curl --proto '=https' --proto-redir '=https' --progress-bar -fL --retry 3 --connect-timeout 15 -C - -o "$part" "$url" || return 1
     fi
     if ! echo "$hash  $part" | sha256sum -c -; then
         rm -f "$part"

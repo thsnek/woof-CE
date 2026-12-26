@@ -423,7 +423,7 @@ void AndroidSetupWizard::applyAllAndFinish() {
     QDir().mkpath(QDir::homePath() + QStringLiteral("/.config/velqi"));
     QFile done(QDir::homePath() + QStringLiteral("/.config/velqi/setup-done"));
     if (!done.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;
-    done.write("0.2.2-android\n");
+    done.write("0.2.3-android\n");
     done.close();
     QFile::remove(QDir::homePath()+"/.config/velqi/welcome.ini");
     QFile::copy(done.fileName(), QDir::homePath()+"/.config/velqi/welcome-complete");

@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QEvent>
 #include <QKeyEvent>
+#include <QInputMethod>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -29,6 +30,23 @@ Window::Window(const QString &title, const QString &appIconKey,
     setWindowTitle(title);
     setWindowIcon(Icon::appIcon(appIconKey, 32));
     setMinimumSize(320, 260);
+    if (Platform::instance().isStandaloneApk()) {
+        // Report the caret, never its text. Only a vertical change needs a pan.
+        auto *timer=new QTimer(this);
+        timer->setSingleShot(true);
+        timer->setInterval(50);
+        connect(qApp,&QApplication::focusChanged,this,[timer](){timer->start();});
+        connect(QGuiApplication::inputMethod(),&QInputMethod::cursorRectangleChanged,this,[timer](){timer->start();});
+        connect(timer,&QTimer::timeout,this,[this,last=-1]() mutable {
+            auto *w=QApplication::focusWidget();
+            if(!w || w->window()!=this || !w->testAttribute(Qt::WA_InputMethodEnabled)) {last=-1; return;}
+            const QRect cursor=w->inputMethodQuery(Qt::ImCursorRectangle).toRect();
+            const int y=w->mapToGlobal(cursor.isValid()?cursor.center():w->rect().center()).y();
+            const int h=QGuiApplication::primaryScreen()->geometry().height();
+            if(y!=last && h>0) Platform::instance().sendHostCommand("caret",QString::number(double(y)/h));
+            last=y;
+        });
+    }
 
     // Clamp initial size cleanly to available display work area (supports phone portrait, 800x600 & desktop)
     const QRect wa = workAreaRect();

@@ -346,6 +346,8 @@ private:
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("velqi-updates"));
+    if (Velqi::Platform::instance().isAndroid())
+        return QProcess::execute("velqi-settings",{"--page","updates"});
     UpdatesWindow w;
     w.show();
     return app.exec();
