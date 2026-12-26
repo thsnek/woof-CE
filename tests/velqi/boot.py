@@ -169,12 +169,18 @@ def power_check(vm):
                 time.sleep(2)
             else:
                 persisted = b"font_scale=1.05" in output
+            time.sleep(4)
             tty.sendall(b"velqi-notify --power-menu\r")
             vm.wait("menu-"+action, "restart", 25)
             word = next(w for w in vm.words if w["text"].lower() == action)
             vm.click(int(word["left"])//2+10, int(word["top"])//2+5)
         if action == "restart":
             vm.wait("restarting", "", 15)
+            for _ in range(60):
+                vm.execute("query-status")
+                if "RESET" in vm.events:
+                    break
+                time.sleep(1)
             vm.wait("restarted", "first-time setup")
             if "RESET" not in vm.events:
                 raise RuntimeError("No guest reset observed")
@@ -210,7 +216,8 @@ def main():
             except TimeoutError:
                 if not any("temporary" in w["text"].lower() for w in vm.words):
                     raise
-                vm.click(*button(vm.image))
+                vm.key("tab")
+                vm.key("spc")
                 vm.wait("installer","system memory",30)
             # Continue stays in the same footer on both pages. Hover and
             # keyboard focus change the fill and its visible width.

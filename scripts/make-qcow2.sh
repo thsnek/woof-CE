@@ -168,7 +168,13 @@ set menu_color_highlight=black/light-gray
 if loadfont /boot/grub/fonts/unicode.pf2 ; then
   set gfxmode=auto
   set gfxpayload=keep
-  insmod all_video
+  # Keep firmware and framebuffer geometry in sync on EFI.
+  if [ "\$grub_platform" = "efi" ]; then
+    insmod efi_gop
+    set gfxmode=1280x800,auto
+  else
+    insmod all_video
+  fi
   insmod gfxterm
   insmod png
   terminal_output gfxterm
@@ -224,12 +230,12 @@ configfile ($root)/boot/grub/grub.cfg
 EOF
 if [ -d /usr/lib/grub/x86_64-efi ]; then
     grub-mkstandalone --format=x86_64-efi --output="$MNT_ESP/EFI/BOOT/BOOTX64.EFI" \
-        --modules="part_gpt part_msdos ext2 fat iso9660 search search_label configfile normal boot linux gfxterm gfxterm_background png all_video font" \
+        --modules="part_gpt part_msdos ext2 fat iso9660 search search_label configfile normal boot linux gfxterm gfxterm_background png efi_gop font" \
         "boot/grub/grub.cfg=$MNT_ESP/boot/grub/grub.cfg" >/dev/null
 fi
 if [ -d /usr/lib/grub/i386-efi ]; then
     grub-mkstandalone --format=i386-efi --output="$MNT_ESP/EFI/BOOT/BOOTIA32.EFI" \
-        --modules="part_gpt part_msdos ext2 fat iso9660 search search_label configfile normal boot linux gfxterm gfxterm_background png all_video font" \
+        --modules="part_gpt part_msdos ext2 fat iso9660 search search_label configfile normal boot linux gfxterm gfxterm_background png efi_gop font" \
         "boot/grub/grub.cfg=$MNT_ESP/boot/grub/grub.cfg" >/dev/null
 fi
 
