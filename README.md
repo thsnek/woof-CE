@@ -2,16 +2,17 @@
   <img src="velqi/assets/icons/app-velqi.svg" width="104" alt="" />
 </p>
 
-<h1 align="center">Velqi OS</h1>
+<h1 align="center">Velqi OS 0.2.1</h1>
 
 <p align="center">
   A lightweight Linux distribution with a native C++ and Qt desktop.<br />
-  <strong>Pre-alpha</strong> &nbsp; · &nbsp; 32-bit x86 &nbsp; · &nbsp; Based on Puppy Linux
+  <strong>Pre-alpha</strong> &nbsp; · &nbsp; x86_64 and x86 &nbsp; · &nbsp; Based on Puppy Linux
 </p>
 
 <p align="center">
   <a href="https://velqios.dev/"><strong>Website</strong></a> &nbsp; · &nbsp;
-  <a href="https://github.com/thsnek/woof-CE/releases">Releases</a> &nbsp; · &nbsp;
+  <a href="https://github.com/thsnek/velqios/releases">Releases</a>
+  &nbsp; · &nbsp; <a href="#downloads">Downloads</a> &nbsp; · &nbsp;
   <a href="#try-it-in-qemu">Run in QEMU</a> &nbsp; · &nbsp;
   <a href="#build-from-source">Build from source</a> &nbsp; · &nbsp;
   <a href="https://discord.gg/msG5EsXRFa">Discord</a>
@@ -28,19 +29,25 @@
 
 Velqi OS is a bootable fork of Puppy Linux for PCs and virtual machines. The desktop, shelf, launcher and Quick Settings share a single process. Open Files, take notes or use the terminal, then switch themes and match the desktop colors to your wallpaper.
 
-**Pre-alpha status** · The current build has no bundled browser. Network settings show connection details and can renew an IP address, but Wi-Fi selection and Bluetooth pairing are still missing. The desktop and apps will change before release.
+## Downloads
 
-## Current build
+[Velqi OS 0.2.1](https://github.com/thsnek/velqios/releases/tag/v0.2.1) is an early pre-alpha based on Puppy Linux’s Woof-CE and Debian 12 (Bookworm). Both editions use Linux 6.18.71, Qt 5, X11 and Openbox.
 
-| Component | Pre-alpha build |
-| :--- | :--- |
-| Architecture | x86 / i686 (32-bit) |
-| Kernel | Linux 6.18.71 |
-| Base | Puppy Linux / BookwormPup32 |
-| Live ISO | 122 MB · Boot a live session |
-| QCOW2 | 242 MB · Keep files and settings on a 4 GiB virtual disk |
+| CPU | Live ISO and installer | Persistent VM disk |
+| :--- | :--- | :--- |
+| x86_64 / AMD64 (64-bit) | [ISO · 463.0 MB](https://github.com/thsnek/velqios/releases/download/v0.2.1/velqi-0.2.1-x86_64.iso) | [QCOW2 · 906.6 MB](https://github.com/thsnek/velqios/releases/download/v0.2.1/velqi-0.2.1-x86_64.qcow2) |
+| x86 / i686 (32-bit) | [ISO · 477.6 MB](https://github.com/thsnek/velqios/releases/download/v0.2.1/velqi-0.2.1-x86.iso) | [QCOW2 · 935.5 MB](https://github.com/thsnek/velqios/releases/download/v0.2.1/velqi-0.2.1-x86.qcow2) |
 
-Image sizes refer to this build and may change. Check [Releases](https://github.com/thsnek/woof-CE/releases) for published images and their SHA-256 checksums.
+Choose one image and download [SHA256SUMS](https://github.com/thsnek/velqios/releases/download/v0.2.1/SHA256SUMS) to the same directory. On Linux, run `sha256sum --check --ignore-missing SHA256SUMS` and confirm that your image is listed as **OK**. The sizes above are download sizes. Each QCOW2 provides a 6 GiB virtual disk shared between the OS and user data.
+
+## What changed in 0.2.1
+
+- The live ISO opens **Try Velqi OS** and **Install Velqi OS**. A desktop shortcut lets you install later. Disk boots have a separate first-time setup wizard.
+- About groups system details and includes expandable technical information and **Copy System Info**. The desktop also has updated keyboard focus indicators, locale configuration and refresh rate detection.
+- Velqi Store filters packages by architecture and shows versions, dependencies, download sizes and installed status. The launcher and Store now have a Games category.
+- Solitaire, Minesweeper, Sudoku and Nibbles (Snake) come preinstalled.
+
+[Changelog](docs/releases/0.2.1.md) · [Known issues](docs/releases/0.2.1-known-issues.md) · [VM test results](https://github.com/thsnek/velqios/actions/runs/51916567109)
 
 <details>
 <summary><strong>See light mode and wallpaper settings</strong></summary>
@@ -51,39 +58,53 @@ Image sizes refer to this build and may change. Check [Releases](https://github.
 
 ## Try it in QEMU
 
-Install QEMU with `qemu-system-i386` on your host. Clone this repository to get the launcher, then put your image in `out/` or substitute its path below.
+Install QEMU for x86 with GTK display support. Clone this repository and put the verified image in the new directory.
 
 ```sh
-git clone --branch testing https://github.com/thsnek/woof-CE.git
-cd woof-CE
-mkdir -p out
+git clone --branch testing https://github.com/thsnek/velqios.git
+cd velqios
 ```
 
-**Live session** · Boot the ISO to explore the desktop.
+For a temporary live session, choose **Try Velqi OS** after boot.
 
 ```sh
-./scripts/run-qemu.sh --iso out/velqi-0.1.0-x86.iso
+./scripts/run-qemu.sh --arch x86_64 --iso velqi-0.2.1-x86_64.iso
 ```
 
-**Persistent session** · Boot the virtual disk to keep your work between sessions.
+To keep files and settings, boot the prebuilt virtual disk instead.
 
 ```sh
-./scripts/run-qemu.sh --qcow2 out/velqi-0.1.0-x86.qcow2
+./scripts/run-qemu.sh --arch x86_64 --qcow2 velqi-0.2.1-x86_64.qcow2
 ```
 
-The [launcher](scripts/run-qemu.sh) defaults to **2 virtual CPUs, 1 GiB of RAM and standard VGA**. These are starting settings. A minimum RAM requirement has yet to be verified. Host audio output is disabled by default.
+For 32-bit images, replace both occurrences of `x86_64` in the chosen command with `x86`. The [launcher](scripts/run-qemu.sh) defaults to 2 virtual CPUs, 2 GiB RAM and standard VGA. These are the tested CPU count and memory allocation. Minimum RAM remains unverified.
 
-The ISO boots independently of any particular emulator. We tested it with Vectras VM on Android. For physical PCs, check hardware support first, as the [kernel packaging script](scripts/fetch-velqi-kernel.sh) leaves out some hardware drivers.
+### Test the installer
+
+**Guided installation erases the selected disk.** Back up important data and attach only a disposable blank disk. With the 64-bit ISO and QEMU utilities installed, create a new disk in a directory where `blank.qcow2` does not already exist.
+
+```sh
+qemu-img create -f qcow2 blank.qcow2 8G
+./scripts/run-qemu.sh --iso velqi-0.2.1-x86_64.iso --disk blank.qcow2
+```
+
+Select **Install Velqi OS**, choose the blank disk, review the configuration and confirm. After installation, shut down the VM and boot without the ISO.
+
+```sh
+./scripts/run-qemu.sh --qcow2 blank.qcow2
+```
+
+Both architectures passed graphical installation, independent BIOS boot, restart, preference persistence and shutdown in QEMU. The x86 restart check passed on retry. Both prebuilt disks reached setup under OVMF UEFI. Full-image tests ran offline. Online upgrades, completing setup and physical hardware compatibility still need testing.
 
 ## Editions and architecture roadmap
 
 | Edition | How it runs | Status |
 | :--- | :--- | :--- |
 | **Velqi OS** | Bootable Linux distribution for PCs and virtual machines | Pre-alpha |
-| **Velqi Desktop** | Native Android desktop through Termux:X11 | Coming soon |
+| **Velqi Desktop** | Native Android desktop through Termux:X11 | Planned |
 | **Velqi Web** | The full OS in a browser through emulation | Planned |
 
-The first release targets **x86 / i686 (32-bit)**. Separate **x86_64 / AMD64** and **ARM64 / AArch64** builds are planned.
+Only x86_64 and x86 images are available in 0.2.1.
 
 ## Build from source
 
@@ -101,7 +122,8 @@ cmake --build build-velqi
 Use a disposable Ubuntu 24.04 build VM. The [full build script](scripts/build-velqi.sh) runs with root privileges and changes system shell links. Follow the dependency setup in the [build workflow](.github/workflows/velqi-build.yml), then run from the repository root.
 
 ```sh
-./scripts/build-velqi.sh
+sudo -E ./scripts/build-velqi.sh --arch x86_64
+sudo -E ./scripts/build-velqi.sh --arch x86
 ```
 
 The build writes the ISO, QCOW2 and checksum files to `out/`. See the [architecture guide](AGENTS.md) for the boot sequence, performance modes and A/B update design.
@@ -115,9 +137,10 @@ The build writes the ISO, QCOW2 and checksum files to `out/`. See the [architect
 | Shared widgets, icons and theme logic | [velqi/libs/velqi](velqi/libs/velqi/) |
 | Wallpapers and artwork | [velqi/assets](velqi/assets/) |
 | Package management and system updates | [velqi/tools](velqi/tools/) |
-| Distribution profile | [woof-distro/x86/debian/velqi](woof-distro/x86/debian/velqi/) |
+| 64-bit distribution profile | [x86_64](woof-distro/x86_64/debian/velqi/) |
+| 32-bit distribution profile | [woof-distro/x86/debian/velqi](woof-distro/x86/debian/velqi/) |
 
-When [reporting a bug](https://github.com/thsnek/woof-CE/issues), include the build version, image type, hardware or VM settings, and steps to reproduce it.
+When [reporting a bug](https://github.com/thsnek/velqios/issues), include the build version, image type, hardware or VM settings, and steps to reproduce it.
 
 ---
 
