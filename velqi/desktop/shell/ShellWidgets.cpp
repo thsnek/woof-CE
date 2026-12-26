@@ -1,4 +1,7 @@
 #include "ShellWidgets.h"
+#include "VelqiWindow.h"
+#include <QToolButton>
+#include <QGraphicsDropShadowEffect>
 #include "VelqiIcon.h"
 #include "VelqiPerformance.h"
 #include "VelqiTheme.h"
@@ -1368,34 +1371,66 @@ void ShellController::start() {
                 QMessageBox::warning(nullptr, QStringLiteral("Install Velqi OS"),
                                      QStringLiteral("The installer could not start. Check the live media."));
         };
-        auto *shortcut = new Button(QStringLiteral("Install Velqi OS"), Button::Tonal, m_canvas);
-        shortcut->setIconName(QStringLiteral("installer"), 20);
-        shortcut->move(20, 72);
+        auto *shortcut = new QToolButton(m_canvas);
+        shortcut->setText(QStringLiteral("Install Velqi OS"));
+        shortcut->setIcon(Icon::appIcon(QStringLiteral("installer"), 52));
+        shortcut->setIconSize(QSize(52, 52));
+        shortcut->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        shortcut->setCursor(Qt::PointingHandCursor);
+        shortcut->setFocusPolicy(Qt::StrongFocus);
+        shortcut->setStyleSheet(QStringLiteral(
+            "QToolButton { color:white; background:transparent; padding:6px;"
+            " border:2px solid transparent; border-radius:10px; }"
+            "QToolButton:hover { background:rgba(25,30,28,110); }"
+            "QToolButton:focus { border-color:#b3d1bd; background:rgba(25,30,28,155); }"));
+        auto *shadow = new QGraphicsDropShadowEffect(shortcut);
+        shadow->setOffset(0, 1);
+        shadow->setBlurRadius(4);
+        shadow->setColor(Qt::black);
+        shortcut->setGraphicsEffect(shadow);
         shortcut->adjustSize();
+        shortcut->move(20, 60);
         connect(shortcut, &QAbstractButton::clicked, m_canvas, install);
+
         QTimer::singleShot(350, m_canvas, [install] {
-            auto *dialog = new QDialog;
-            dialog->setAttribute(Qt::WA_DeleteOnClose);
-            dialog->setWindowTitle(QStringLiteral("Welcome to Velqi OS"));
-            auto *layout = new QVBoxLayout(dialog);
-            layout->setContentsMargins(24,22,24,22);
-            layout->setSpacing(14);
+            auto *welcome = new Window(QStringLiteral("Welcome to Velqi OS"),
+                                       QStringLiteral("velqi"), QSize(660, 436));
+            welcome->setAttribute(Qt::WA_DeleteOnClose);
+            auto *layout = new QVBoxLayout(welcome->contentWidget());
+            layout->setContentsMargins(32, 18, 32, 24);
+            layout->setSpacing(12);
+            layout->addStretch();
+            auto *brand = new QLabel;
+            brand->setPixmap(Icon::appPixmap(QStringLiteral("velqi"), 68));
+            layout->addWidget(brand, 0, Qt::AlignCenter);
             auto *title = new QLabel(QStringLiteral("Welcome to Velqi OS"));
-            title->setFont(Theme::instance().font(TypeRole::HeadlineMedium));
-            layout->addWidget(title);
-            layout->addWidget(new QLabel(QStringLiteral("Try a temporary session. Changes are lost on restart.\nInstall to a disk to keep your apps, files and settings.")));
+            title->setFont(Theme::instance().font(TypeRole::HeadlineLarge));
+            layout->addWidget(title, 0, Qt::AlignCenter);
+            auto *description = new QLabel(QStringLiteral(
+                "Try a temporary session without changing your disk.\n"
+                "Install Velqi OS to keep your apps, files and settings."));
+            description->setFont(Theme::instance().font(TypeRole::BodyLarge));
+            description->setAlignment(Qt::AlignCenter);
+            description->setWordWrap(true);
+            layout->addWidget(description);
+            layout->addStretch();
             auto *actions = new QHBoxLayout;
-            auto *live = new Button(QStringLiteral("Try Velqi OS"), Button::Tonal, dialog);
-            auto *disk = new Button(QStringLiteral("Install Velqi OS"), Button::Filled, dialog);
-            actions->addWidget(live);
-            actions->addWidget(disk);
+            actions->setSpacing(16);
+            auto *live = new Button(QStringLiteral("Try Velqi OS"), Button::Tonal, welcome);
+            auto *disk = new Button(QStringLiteral("Install Velqi OS"), Button::Filled, welcome);
+            for (auto *choice : {live, disk}) {
+                choice->setMinimumHeight(46);
+                actions->addWidget(choice, 1);
+            }
             layout->addLayout(actions);
-            QObject::connect(live, &QAbstractButton::clicked, dialog, &QDialog::accept);
-            QObject::connect(disk, &QAbstractButton::clicked, dialog, [dialog, install] {
-                dialog->accept();
+            QWidget::setTabOrder(live, disk);
+            QObject::connect(live, &QAbstractButton::clicked, welcome, &QWidget::close);
+            QObject::connect(disk, &QAbstractButton::clicked, welcome, [welcome, install] {
                 install();
+                welcome->close();
             });
-            dialog->show();
+            welcome->show();
+            welcome->activateWindow();
             live->setFocus();
         });
     }
