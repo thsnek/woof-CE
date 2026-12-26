@@ -48,6 +48,7 @@ add_subdirectory(apps/setup)
 add_subdirectory(apps/installer)
 
 # Install SVG assets, wallpapers, and GRUB2 boot splash
+install(DIRECTORY assets/themes/ DESTINATION share/themes)
 install(DIRECTORY assets/icons/ DESTINATION share/velqi/icons)
 install(DIRECTORY assets/wallpapers/ DESTINATION share/velqi/wallpapers)
 install(DIRECTORY assets/boot/ DESTINATION share/velqi/boot)
@@ -66,6 +67,7 @@ install(PROGRAMS
     tools/velqi-firewall
     tools/velqi-install-backend
     DESTINATION bin)
+install(FILES tools/ota.pem tools/ota.sh DESTINATION share/velqi)
 install(FILES tools/catalog.tsv tools/appstream.json DESTINATION share/velqi)
 
 option(VELQI_TESTS "Build host-side Velqi regression checks" OFF)

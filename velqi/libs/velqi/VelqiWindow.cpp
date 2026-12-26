@@ -9,10 +9,12 @@
 #include <QDir>
 #include <QEvent>
 #include <QKeyEvent>
+#include <QInputMethod>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QScreen>
+#include <QScrollArea>
 #include <QSettings>
 #include <QTimer>
 
@@ -28,6 +30,23 @@ Window::Window(const QString &title, const QString &appIconKey,
     setWindowTitle(title);
     setWindowIcon(Icon::appIcon(appIconKey, 32));
     setMinimumSize(320, 260);
+    if (Platform::instance().isStandaloneApk()) {
+        // Report the caret, never its text. Only a vertical change needs a pan.
+        auto *timer=new QTimer(this);
+        timer->setSingleShot(true);
+        timer->setInterval(50);
+        connect(qApp,&QApplication::focusChanged,this,[timer](){timer->start();});
+        connect(QGuiApplication::inputMethod(),&QInputMethod::cursorRectangleChanged,this,[timer](){timer->start();});
+        connect(timer,&QTimer::timeout,this,[this,last=-1]() mutable {
+            auto *w=QApplication::focusWidget();
+            if(!w || w->window()!=this || !w->testAttribute(Qt::WA_InputMethodEnabled)) {last=-1; return;}
+            const QRect cursor=w->inputMethodQuery(Qt::ImCursorRectangle).toRect();
+            const int y=w->mapToGlobal(cursor.isValid()?cursor.center():w->rect().center()).y();
+            const int h=QGuiApplication::primaryScreen()->geometry().height();
+            if(y!=last && h>0) Platform::instance().sendHostCommand("caret",QString::number(double(y)/h));
+            last=y;
+        });
+    }
 
     // Clamp initial size cleanly to available display work area (supports phone portrait, 800x600 & desktop)
     const QRect wa = workAreaRect();
@@ -98,7 +117,14 @@ Window::Window(const QString &title, const QString &appIconKey,
 
     root->addWidget(m_header);
     root->addWidget(m_divider);
-    root->addWidget(m_content, 1);
+    if (Platform::instance().isAndroid()) {
+        // Allow the content's layout minimum to exceed the rotated viewport.
+        auto *viewport = new QScrollArea(this);
+        viewport->setWidgetResizable(true);
+        viewport->setFrameShape(QFrame::NoFrame);
+        viewport->setWidget(m_content);
+        root->addWidget(viewport, 1);
+    } else root->addWidget(m_content, 1);
 
     connect(&Theme::instance(), &Theme::changed, this, &Window::applyTheme);
     connect(&Platform::instance(), &Platform::inputModeChanged, this, [this](InputMode) { applyInputMode(); });

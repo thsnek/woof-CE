@@ -12,6 +12,10 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QProcess>
+#include <QTimer>
+#include <QComboBox>
+#include <QFile>
+#include <QDir>
 #include <QScrollArea>
 #include <QVBoxLayout>
 
@@ -57,9 +61,9 @@ public:
 
         auto *htxt = new QVBoxLayout();
         htxt->setSpacing(4);
-        m_headline = new QLabel(QStringLiteral("Velqi OS is up to date"), hero);
+        m_headline = new QLabel(QStringLiteral("Software Updates"), hero);
         m_headline->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::HeadlineMedium));
-        m_subline = new QLabel(QStringLiteral("Version 0.1.0  ·  Stable release"), hero);
+        m_subline = new QLabel(QStringLiteral("Reading installed version…"), hero);
         m_subline->setObjectName(QStringLiteral("updMuted"));
 
         auto *btnRow = new QHBoxLayout();
@@ -77,7 +81,30 @@ public:
         htxt->addLayout(btnRow);
         hl->addWidget(ic, 0, Qt::AlignTop);
         hl->addLayout(htxt, 1);
+        m_headline->setWordWrap(true);
+        m_subline->setWordWrap(true);
         col->addWidget(hero);
+        const auto &platform = Velqi::Platform::instance();
+        const bool apk = platform.isStandaloneApk();
+        if (apk) checkBtn->setText("Open Android updates");
+        m_applyBtn->setVisible(!apk);
+        if (platform.isAndroid() && !apk) {
+            auto *channel = new QComboBox(colHost);
+            channel->addItems({"stable","beta","development"});
+            QDir().mkpath(QDir::homePath()+"/.config/velqi");
+            const QString config = QDir::homePath()+"/.config/velqi/update-channel";
+            QFile f(config);
+            if (f.open(QIODevice::ReadOnly)) channel->setCurrentText(QString::fromUtf8(f.readAll()).trimmed());
+            connect(channel, &QComboBox::currentTextChanged, this, [this,config](const QString &value) {
+                QFile out(config);
+                if (!out.open(QIODevice::WriteOnly)) { m_headline->setText(out.errorString()); return; }
+                out.write(value.toUtf8()); out.close();
+                m_applyBtn->setEnabled(false);
+                checkUpdates();
+            });
+            col->addWidget(channel);
+            QTimer::singleShot(300, this, &UpdatesWindow::checkUpdates);
+        }
 
         // Dual System Partitions (clean consumer clarity)
         auto *secLbl = new QLabel(QStringLiteral("SYSTEM PARTITIONS"), colHost);
@@ -152,6 +179,16 @@ public:
         groupCol->addWidget(dataRow);
         groupCol->addWidget(appsRow);
         groupCol->addWidget(rbRow);
+        if (platform.isAndroid()) {
+            m_slotACard->hide(); m_slotBCard->hide(); secLbl->hide();
+            rbRow->hide(); dataRow->hide();
+            if (!apk) {
+                rbBtn->setParent(colHost);
+                rbBtn->setText("Restore desktop snapshot");
+                groupCol->addWidget(rbBtn);
+                rbBtn->show();
+            }
+        }
         col->addLayout(groupCol);
 
         m_logWrap = new Velqi::Surface(Velqi::Surface::Low, 10, colHost);
@@ -208,11 +245,10 @@ private:
         connect(p, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, p, android](int, QProcess::ExitStatus) {
             QJsonObject o = QJsonDocument::fromJson(p->readAllStandardOutput()).object();
             if (!o.isEmpty()) {
-                const QString ver = o.value(QStringLiteral("version")).toString(QStringLiteral("0.2.1"));
+                const QString ver = o.value("version").toString(o.value("current_version").toString());
                 m_activeSlot = o.value(QStringLiteral("active_slot")).toString(QStringLiteral("slot_a"));
-                m_headline->setText(android ? QStringLiteral("Velqi Desktop is up to date") : QStringLiteral("Velqi OS is up to date"));
                 m_subline->setText(android ? QStringLiteral("Version %1  ·  Android Rootless Userspace").arg(ver)
-                                           : QStringLiteral("Version %1  ·  Stable release").arg(ver));
+                                           : QStringLiteral("Version %1  ·  Linux").arg(ver));
                 updateSlotVisuals();
             }
             p->deleteLater();
@@ -240,12 +276,21 @@ private:
     }
 
     void checkUpdates() {
+        if (Velqi::Platform::instance().isStandaloneApk()) {
+            if (!Velqi::Platform::instance().openAndroidAppSettings("updates"))
+                m_headline->setText("Open Updates in Android app settings");
+            return;
+        }
+        m_headline->setText("Checking for updates…");
         const bool android = Velqi::Platform::instance().isAndroid();
         const QString bin = android ? QStringLiteral("velqi-android-update") : QStringLiteral("velqi-sysupdate");
         runTool(bin, {QStringLiteral("check")}, [this, android](int code, const QString &out) {
             if (code == 0 && out.contains(QStringLiteral("UPDATE_AVAILABLE"))) {
                 m_headline->setText(android ? QStringLiteral("Velqi Desktop update available") : QStringLiteral("System update available"));
                 m_applyBtn->setEnabled(true);
+            } else if (code != 0) {
+                m_headline->setText("Check failed · see details below");
+                m_applyBtn->setEnabled(false);
             } else if (code == 0) {
                 m_headline->setText(android ? QStringLiteral("Velqi Desktop is up to date") : QStringLiteral("Velqi OS is up to date"));
                 m_applyBtn->setEnabled(false);
@@ -301,6 +346,8 @@ private:
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("velqi-updates"));
+    if (Velqi::Platform::instance().isAndroid())
+        return QProcess::execute("velqi-settings",{"--page","updates"});
     UpdatesWindow w;
     w.show();
     return app.exec();

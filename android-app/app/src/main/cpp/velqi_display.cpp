@@ -87,6 +87,7 @@ public:
 
     bool connectUnix(const std::string &socketPath, int initialW, int initialH) {
         disconnect();
+        m_supportsExtDesktopSize.store(false);
         m_socketPath = socketPath;
         m_pendingResizeW.store(initialW);
         m_pendingResizeH.store(initialH);
@@ -146,7 +147,7 @@ public:
         m_pendingResizeW.store(w);
         m_pendingResizeH.store(h);
         if (!m_supportsExtDesktopSize.load()) return;
-        sendSetDesktopSize(w, h);
+        if (w != width() || h != height()) sendSetDesktopSize(w, h);
     }
 
     void sendClipboard(const std::string &text) {
@@ -247,13 +248,13 @@ private:
     }
 
     void presentLocked() {
-        if (!m_window) return;
+        if (!m_window || !m_frameReady) return;
         const int w = m_fbWidth.load();
         const int h = m_fbHeight.load();
         if (w <= 0 || h <= 0 || m_fb.size() < static_cast<size_t>(w) * static_cast<size_t>(h)) return;
 
         if (m_windowConfiguredW != w || m_windowConfiguredH != h) {
-            ANativeWindow_setBuffersGeometry(m_window, w, h, WINDOW_FORMAT_RGBA_8888);
+            if (ANativeWindow_setBuffersGeometry(m_window, w, h, WINDOW_FORMAT_RGBA_8888) != 0) return;
             m_windowConfiguredW = w;
             m_windowConfiguredH = h;
         }
@@ -261,6 +262,18 @@ private:
         ANativeWindow_Buffer buf{};
         if (ANativeWindow_lock(m_window, &buf, nullptr) != 0) return;
 
+        // A recycled buffer can still have the pre-rotation geometry. Never
+        // post stale rows, or treat a 16-bit surface as RGBA.
+        if (buf.width != w || buf.height != h || buf.stride < w ||
+            buf.format != WINDOW_FORMAT_RGBA_8888) {
+            if (buf.bits && buf.height > 0 && buf.width > 0 && buf.stride >= buf.width &&
+                (buf.format == WINDOW_FORMAT_RGB_565 || buf.format == WINDOW_FORMAT_RGBA_8888))
+                std::memset(buf.bits, 0, size_t(buf.stride) * buf.height *
+                    (buf.format == WINDOW_FORMAT_RGB_565 ? 2u : 4u));
+            ANativeWindow_unlockAndPost(m_window);
+            m_windowConfiguredW = m_windowConfiguredH = 0;
+            return;
+        }
         const int copyW = std::min(w, static_cast<int>(buf.width));
         const int copyH = std::min(h, static_cast<int>(buf.height));
         uint32_t *dst = static_cast<uint32_t *>(buf.bits);
@@ -473,6 +486,7 @@ private:
             std::lock_guard<std::mutex> lk(m_surfaceMutex);
             m_fbWidth.store(initW);
             m_fbHeight.store(initH);
+            m_frameReady = false;
             m_fb.assign(static_cast<size_t>(initW) * static_cast<size_t>(initH), 0xFF141617u);
         }
 
@@ -495,13 +509,13 @@ private:
             return;
         }
 
-        // 5. SetEncodings: Raw(0), CopyRect(1), DesktopSize(-223), ExtendedDesktopSize(-308), Cursor(-239)
-        const int32_t encs[] = {0, 1, -223, -308, -239};
+        // 5. SetEncodings: Raw(0), DesktopSize(-223), ExtendedDesktopSize(-308), Cursor(-239)
+        const int32_t encs[] = {0, -223, -308, -239};
         uint8_t setEnc[4 + sizeof(encs)];
         setEnc[0] = 2; // SetEncodings
         setEnc[1] = 0;
-        writeU16BE(setEnc + 2, 5);
-        for (int i = 0; i < 5; ++i) {
+        writeU16BE(setEnc + 2, 4);
+        for (int i = 0; i < 4; ++i) {
             writeU32BE(setEnc + 4 + i * 4, static_cast<uint32_t>(encs[i]));
         }
         if (!sendAll(setEnc, sizeof(setEnc))) {
@@ -545,6 +559,11 @@ private:
                     uint16_t rhgt = readU16BE(rh + 6);
                     int32_t enc = readS32BE(rh + 8);
 
+                    if (rw > 4096 || rhgt > 4096 ||
+                        ((enc == -223 || enc == -308) && (!rw || !rhgt))) {
+                        m_running.store(false);
+                        break;
+                    }
                     if (enc == 0) {
                         // Raw RGBA_8888
                         size_t byteCount = static_cast<size_t>(rw) * static_cast<size_t>(rhgt) * 4;
@@ -608,6 +627,7 @@ private:
                         std::lock_guard<std::mutex> lk(m_surfaceMutex);
                         m_fbWidth.store(rw);
                         m_fbHeight.store(rhgt);
+                        m_frameReady = false;
                         m_fb.assign(static_cast<size_t>(rw) * rhgt, 0xFF141617u);
                         sizeChanged = true;
                     } else if (enc == -308) {
@@ -629,12 +649,15 @@ private:
                                 m_screenFlags.store(readU32BE(sc + 12));
                             }
                         }
+                        // A refused client resize carries a result code, not a new size.
+                        if (rx == 1 && ry != 0) continue;
                         m_supportsExtDesktopSize.store(true);
                         {
                             std::lock_guard<std::mutex> lk(m_surfaceMutex);
                             if (m_fbWidth.load() != rw || m_fbHeight.load() != rhgt) {
                                 m_fbWidth.store(rw);
                                 m_fbHeight.store(rhgt);
+                                m_frameReady = false;
                                 m_fb.assign(static_cast<size_t>(rw) * rhgt, 0xFF141617u);
                                 sizeChanged = true;
                             }
@@ -686,8 +709,9 @@ private:
                 if (sizeChanged) {
                     notifyResized(m_fbWidth.load(), m_fbHeight.load());
                 }
-                if (frameDirty || sizeChanged) {
+                if (frameDirty && !sizeChanged && m_running.load()) {
                     std::lock_guard<std::mutex> lk(m_surfaceMutex);
+                    m_frameReady = true;
                     presentLocked();
                 }
                 if (m_running.load()) {
@@ -747,6 +771,7 @@ private:
     std::atomic<bool> m_showCursor{false};
 
     std::mutex m_writeMutex;
+    bool m_frameReady = false; // guarded by m_surfaceMutex
     std::mutex m_surfaceMutex;
     ANativeWindow *m_window = nullptr;
     int m_windowConfiguredW = 0;

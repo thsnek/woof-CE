@@ -62,7 +62,13 @@ AndroidSetupWizard::AndroidSetupWizard()
     connect(m_backBtn, &QAbstractButton::clicked, this, [this]() { goTo(m_stack->currentIndex() - 1); });
     connect(m_nextBtn, &QAbstractButton::clicked, this, &AndroidSetupWizard::onNext);
 
-    goTo(0);
+    QSettings progress(QDir::homePath()+"/.config/velqi/welcome.ini", QSettings::IniFormat);
+    m_localeCombo->setCurrentText(progress.value("locale",m_localeCombo->currentText()).toString());
+    m_kbCombo->setCurrentIndex(qMax(0,m_kbCombo->findData(progress.value("keyboard","us"))));
+    m_perfCombo->setCurrentIndex(progress.value("profile",m_perfCombo->currentIndex()).toInt());
+    m_reducedAnimCb->setChecked(progress.value("reduced",m_reducedAnimCb->isChecked()).toBool());
+    for (const auto &app : m_optApps) app.second->setChecked(progress.value("apps/"+app.first,app.second->isChecked()).toBool());
+    goTo(progress.value("step",0).toInt());
 }
 
 QWidget *AndroidSetupWizard::makeStepPage(const QString &title, const QString &desc, QVBoxLayout **outLay) {
@@ -74,7 +80,8 @@ QWidget *AndroidSetupWizard::makeStepPage(const QString &title, const QString &d
     Velqi::Platform::installTouchScroll(sc);
 
     auto *w = new QWidget(sc);
-    w->setStyleSheet(QStringLiteral("background: transparent;"));
+    w->setObjectName("welcomePage");
+    w->setStyleSheet("#welcomePage { background: transparent; }");
     auto *l = new QVBoxLayout(w);
     l->setContentsMargins(4, 4, 4, 12);
     l->setSpacing(12);
@@ -125,7 +132,7 @@ void AndroidSetupWizard::buildStep1Welcome() {
     title->setWordWrap(true);
     title->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::DisplayMedium));
 
-    auto *badge = new Velqi::StatusBadge(QStringLiteral("Android · Termux:X11 · Native ARM64"), Velqi::StatusBadge::Accent, w);
+    auto *badge = new Velqi::StatusBadge(Velqi::Platform::instance().isStandaloneApk() ? QStringLiteral("Android · Xtigervnc · ARM64") : QStringLiteral("Android · Termux:X11 · ARM64"), Velqi::StatusBadge::Accent, w);
 
     auto *sub = new QLabel(QStringLiteral(
         "Configure language, keyboard, display scaling, Touch or Mouse mode, theme, wallpaper, "
@@ -179,7 +186,7 @@ void AndroidSetupWizard::buildStep3Keyboard() {
     for (const auto &kv : layouts) m_kbCombo->addItem(kv.second, kv.first);
     l->addWidget(m_kbCombo);
     auto *hint = new QLabel(QStringLiteral(
-        "Tip: Android virtual keyboards work directly inside Termux:X11. External Bluetooth and USB keyboards follow this XKB layout."), contentWidget());
+        "Tip: Use the Android keyboard for text. External Bluetooth and USB keyboards follow this XKB layout."), contentWidget());
     hint->setWordWrap(true);
     l->addWidget(hint);
 }
@@ -296,7 +303,7 @@ void AndroidSetupWizard::buildStep7Wallpaper() {
             Velqi::Theme::instance().setWallpaper(fullPath, true);
         });
         grid->addWidget(btn, r, c);
-        if (++c >= 3) { c = 0; ++r; }
+        if (++c >= 2) { c = 0; ++r; }
     }
     l->addLayout(grid);
 }
@@ -367,6 +374,13 @@ void AndroidSetupWizard::buildStep10AppsAndFinish() {
 
 void AndroidSetupWizard::goTo(int idx) {
     idx = qBound(0, idx, m_stack->count() - 1);
+    QSettings progress(QDir::homePath()+"/.config/velqi/welcome.ini", QSettings::IniFormat);
+    progress.setValue("step",idx);
+    progress.setValue("locale",m_localeCombo->currentText());
+    progress.setValue("keyboard",m_kbCombo->currentData());
+    progress.setValue("profile",m_perfCombo->currentIndex());
+    progress.setValue("reduced",m_reducedAnimCb->isChecked());
+    for (const auto &app : m_optApps) progress.setValue("apps/"+app.first,app.second->isChecked());
     m_stack->setCurrentIndex(idx);
     m_progress->setValue(idx + 1);
     m_stepLabel->setText(QStringLiteral("Step %1 of %2").arg(idx + 1).arg(m_stack->count()));
@@ -408,8 +422,11 @@ void AndroidSetupWizard::applyAllAndFinish() {
     // 4. Persist completion marker so OOBE never repeats
     QDir().mkpath(QDir::homePath() + QStringLiteral("/.config/velqi"));
     QFile done(QDir::homePath() + QStringLiteral("/.config/velqi/setup-done"));
-    if (done.open(QIODevice::WriteOnly | QIODevice::Truncate))
-        done.write("0.2.1-android\n");
+    if (!done.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;
+    done.write("0.2.3-android\n");
+    done.close();
+    QFile::remove(QDir::homePath()+"/.config/velqi/welcome.ini");
+    QFile::copy(done.fileName(), QDir::homePath()+"/.config/velqi/welcome-complete");
 
     Velqi::Ipc::notifyDesktopChanged();
     close();

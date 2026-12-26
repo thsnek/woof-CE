@@ -3,19 +3,19 @@
 # Supports:
 #   --runtime proot   (Default: native Termux:X11 + PulseAudio + VirGL + prebuilt Debian ARM64 Velqi Desktop + Firefox ESR & Games)
 #   --runtime native  (Zero-PRoot: builds and runs Velqi Desktop directly in native Termux $PREFIX)
-#   --bundle <file>   (Install from a local velqi-desktop-android-0.2.1-arm64.tar.gz package)
+#   --bundle <file>   (Install from a local velqi-desktop-android-0.2.3-arm64.tar.gz package)
 #   --repair          (Verify and repair an existing or interrupted installation)
 #   --dry-run         (Run preflight hardware/environment checks without modifying packages)
 set -euo pipefail
 
-VELQI_VERSION="0.2.1"
+VELQI_VERSION="0.2.3"
 RUNTIME="proot"
 BUNDLE_PATH=""
 REPAIR_MODE=0
 DRY_RUN=0
 SKIP_GAMES=0
-REPO_URL="${VELQI_REPO_URL:-https://github.com/thsnek/woof-CE}"
-RELEASE_BASE="${VELQI_ANDROID_RELEASE_URL:-https://github.com/thsnek/woof-CE/releases/download/v${VELQI_VERSION}}"
+REPO_URL="${VELQI_REPO_URL:-https://github.com/thsnek/velqios}"
+RELEASE_BASE="${VELQI_ANDROID_RELEASE_URL:-https://github.com/thsnek/velqios/releases/download/android-v${VELQI_VERSION}}"
 PROOT_NAME="debian"
 
 STATE_DIR="${VELQI_STATE_DIR:-${HOME}/.local/share/velqi}"
@@ -169,7 +169,7 @@ fi
 if [ "$RUNTIME" = "proot" ]; then
     step "4/7" "Setting up Debian Bookworm ARM64 PRoot userspace (rootless)..."
     if ! has_checkpoint "proot_base"; then
-        if ! proot-distro list 2>/dev/null | grep -qE "${PROOT_NAME}.*installed"; then
+        if ! proot-distro login "$PROOT_NAME" -- true >/dev/null 2>&1; then
             proot-distro install "$PROOT_NAME"
         fi
         checkpoint "proot_base"
@@ -185,7 +185,7 @@ if [ "$RUNTIME" = "proot" ]; then
             apt-get install -y --no-install-recommends \
                 openbox libqt5core5a libqt5gui5 libqt5widgets5 libqt5svg5 libqt5network5 libqt5x11extras5 \
                 pulseaudio-utils x11-xserver-utils x11-utils xinput xclip dbus-x11 \
-                fonts-dejavu-core desktop-file-utils jq curl ca-certificates python3 \
+                fonts-dejavu-core librsvg2-common shared-mime-info adwaita-icon-theme x11-xkb-utils mesa-utils desktop-file-utils openssl jq curl ca-certificates python3 \
                 firefox-esr ${GAMES_PKGS}
             mkdir -p /etc/velqi
             echo 'termux-proot' > /etc/velqi/android-runtime
@@ -195,34 +195,44 @@ if [ "$RUNTIME" = "proot" ]; then
     fi
 
     step "6/7" "Installing prebuilt Velqi Desktop ARM64 bundle..."
-    TMP_TAR="$(mktemp /tmp/velqi-arm64-XXXXXX.tar.gz)"
-    trap 'rm -f "$TMP_TAR"' EXIT
+    TMP_TAR="$STATE_DIR/velqi-desktop-android-${VELQI_VERSION}-arm64.tar.gz"
+    trap 'rm -f "$TMP_TAR.sha256"' EXIT
     if [ -n "$BUNDLE_PATH" ] && [ -f "$BUNDLE_PATH" ]; then
         cp "$BUNDLE_PATH" "$TMP_TAR"
     else
         URL="${RELEASE_BASE}/velqi-desktop-android-${VELQI_VERSION}-arm64.tar.gz"
         echo "  Downloading ${URL}..."
-        curl -fL --progress-bar "$URL" -o "$TMP_TAR"
+        # Keep the partial download in private Termux storage across restarts.
+        curl --proto '=https' --proto-redir '=https' --retry 3 -fL -C - --progress-bar "$URL" -o "$TMP_TAR"
         if curl -fsSL "${URL}.sha256" -o "${TMP_TAR}.sha256" 2>/dev/null; then
             EXP="$(awk '{print $1}' "${TMP_TAR}.sha256")"
             ACT="$(sha256sum "$TMP_TAR" | awk '{print $1}')"
-            [ "$EXP" = "$ACT" ] || fail "SHA-256 verification failed for downloaded ARM64 package!"
+            if [ "$EXP" != "$ACT" ]; then
+                rm -f "$TMP_TAR"
+                fail "ARM64 checksum mismatch. Retry for a clean download."
+            fi
             echo "  [OK] SHA-256 verified."
             rm -f "${TMP_TAR}.sha256"
+        else fail "Download checksum required"
         fi
     fi
     proot-distro login "$PROOT_NAME" --bind "$TMP_TAR:/tmp/velqi-bundle.tar.gz" -- bash -euo pipefail -c "
-        tar -xzf /tmp/velqi-bundle.tar.gz -C /usr --strip-components=1
+        tar --no-overwrite-dir -xzf /tmp/velqi-bundle.tar.gz -C /usr --strip-components=1
         ldconfig 2>/dev/null || true
         update-desktop-database /usr/share/applications 2>/dev/null || true
     "
+    # The overlay also carries the host tools. Keep these available when
+    # installation starts from a single downloaded installer script.
+    mkdir -p "$STATE_DIR/tools"
+    tar -xzf "$TMP_TAR" -C "$STATE_DIR/tools" --strip-components=2 --wildcards '*/bin/velqi-*'
+    rm -f "$TMP_TAR"
 else
     step "4/7" "Preparing Native Termux ARM64 build (zero PRoot)..."
     SRC_DIR="${STATE_DIR}/src"
     if [ -d "${SCRIPT_DIR}/../velqi" ]; then
         SRC_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
     elif [ ! -d "${SRC_DIR}/velqi" ]; then
-        git clone --depth 1 --branch velqi-android "$REPO_URL" "$SRC_DIR"
+        git clone --depth 1 --branch android-v0.2.3 "$REPO_URL" "$SRC_DIR"
     fi
 
     step "5/7" "Compiling Velqi Desktop natively for ARM64 Termux (\$PREFIX)..."
@@ -248,6 +258,8 @@ install_helper() {
     local name="$1"
     if [ -f "${SCRIPT_DIR}/${name}" ]; then
         install -m 755 "${SCRIPT_DIR}/${name}" "${BIN_DIR}/${name}"
+    elif [ -f "$STATE_DIR/tools/$name" ]; then
+        install -m 755 "$STATE_DIR/tools/$name" "$BIN_DIR/$name"
     elif [ -f "${STATE_DIR}/src/android/${name}" ]; then
         install -m 755 "${STATE_DIR}/src/android/${name}" "${BIN_DIR}/${name}"
     fi
@@ -260,6 +272,15 @@ if [ -f "${SCRIPT_DIR}/uninstall-velqi-android.sh" ]; then
     install -m 755 "${SCRIPT_DIR}/uninstall-velqi-android.sh" "${BIN_DIR}/velqi-uninstall"
 fi
 
+if [ "$RUNTIME" = proot ]; then
+    # Host updates must operate inside Debian, never in the Android Bionic prefix.
+    cat > "$BIN_DIR/velqi-android-update" <<'WRAPPER'
+#!/usr/bin/env bash
+set -eu
+exec proot-distro login debian -- env VELQI_PREFIX=/usr VELQI_RUNTIME=termux-proot /usr/bin/velqi-android-update "$@"
+WRAPPER
+    chmod 755 "$BIN_DIR/velqi-android-update"
+fi
 cat > "$RUNTIME_CONF" <<EOF
 VELQI_RUNTIME="${RUNTIME}"
 PROOT_DISTRO_NAME="${PROOT_NAME}"

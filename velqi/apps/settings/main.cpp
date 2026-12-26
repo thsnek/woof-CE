@@ -91,6 +91,7 @@ QWidget *makePageTitle(const QString &title, const QString &subtitle, QWidget *p
 SettingsWindow::SettingsWindow(const QString &initialPage)
     : Velqi::Window(QStringLiteral("Settings"), QStringLiteral("settings"), QSize(960, 640)) {
     m_menuBtn = new Velqi::IconButton(QStringLiteral("list"), 32, 16, Velqi::IconButton::Standard, this);
+    m_menuBtn->setAccessibleName("Settings categories");
     m_menuBtn->setToolTip(QStringLiteral("Toggle categories"));
     m_menuBtn->hide();
     headerExtraLayout()->addWidget(m_menuBtn);
@@ -102,7 +103,7 @@ SettingsWindow::SettingsWindow(const QString &initialPage)
 
     // Searchable left navigation rail (collapses cleanly on portrait phones)
     m_navHost = new QWidget(contentWidget());
-    m_navHost->setFixedWidth(220);
+    m_navHost->setFixedWidth(280);
     auto *navOuter = new QVBoxLayout(m_navHost);
     navOuter->setContentsMargins(10, 10, 10, 10);
     navOuter->setSpacing(8);
@@ -139,7 +140,7 @@ SettingsWindow::SettingsWindow(const QString &initialPage)
     connect(m_menuBtn, &QAbstractButton::clicked, this, [this]() {
         const bool showNav = !m_navHost->isVisible();
         m_navHost->setVisible(showNav);
-        m_navDiv->setVisible(showNav);
+        m_navDiv->setVisible(showNav && !isCompactLayout());
         if (isCompactLayout())
             m_stack->setVisible(!showNav);
     });
@@ -197,12 +198,17 @@ SettingsWindow::SettingsWindow(const QString &initialPage)
 void SettingsWindow::onResponsiveChanged(bool compact) {
     m_menuBtn->setVisible(compact);
     if (compact) {
-        m_navHost->setFixedWidth(qMax(240, width() - 12));
+        m_navHost->setMinimumWidth(0);
+        m_navHost->setMaximumWidth(QWIDGETSIZE_MAX);
+        m_navHost->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
         m_navHost->hide();
         m_navDiv->hide();
         m_stack->show();
     } else {
-        m_navHost->setFixedWidth(220);
+        int required=220;
+        for(const auto &p:m_pages)
+            required=qMax(required,p.nav->fontMetrics().horizontalAdvance(p.label)+96);
+        m_navHost->setFixedWidth(required);
         m_navHost->show();
         m_navDiv->show();
         m_stack->show();
@@ -215,6 +221,8 @@ void SettingsWindow::addCategory(const QString &id, const QString &icon, const Q
     const int idx = m_stack->addWidget(placeholder);
     auto *nav = new Velqi::NavItem(icon, label, m_navSearch->parentWidget());
     connect(nav, &QAbstractButton::clicked, this, [this, id]() { openPage(id); });
+    nav->setMinimumHeight(Velqi::Platform::instance().isAndroid()?48:36);
+    nav->setAccessibleName(label);
     m_navLayout->addWidget(nav);
 
     PageDef def;

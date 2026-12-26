@@ -79,7 +79,7 @@ import dev.velqios.desktop.ui.theme.VelqiAndroidTheme
 /**
  * Main LAUNCHER Activity.
  * - First run: routes directly to SetupActivity.
- * - After setup: launches or resumes Velqi Desktop immediately with zero dashboard friction.
+ * - After setup: launches or resumes VelqiOS Desktop immediately with zero dashboard friction.
  * - Handles rotation via dynamic X11 RandR resize without restarting the session or closing apps.
  */
 class DesktopActivity : ComponentActivity() {
@@ -222,6 +222,14 @@ class DesktopActivity : ComponentActivity() {
         if (c) { displayBridge.sendKey(KeysymMapper.XK_CONTROL_L, false); ctrlStickyState.value = false }
     }
 
+    private var resizeTask: Runnable? = null
+    private fun scheduleViewport(w: Int, h: Int) {
+        resizeTask?.let { window.decorView.removeCallbacks(it) }
+        resizeTask = Runnable { handleViewportMeasured(w, h) }.also {
+            window.decorView.postDelayed(it, 120)
+        }
+    }
+
     private fun handleViewportMeasured(w: Int, h: Int) {
         if (w <= 0 || h <= 0) return
         val density = resources.displayMetrics.density
@@ -259,9 +267,10 @@ class DesktopActivity : ComponentActivity() {
                 .then(cutoutModifier)
                 .windowInsetsPadding(WindowInsets.ime)
         ) {
+            Column(Modifier.fillMaxSize()) {
             // Native SurfaceView receiving zero-copy RGBA_8888 frames from libvelqi_display.so
             AndroidView(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxWidth().weight(1f),
                 factory = { ctx ->
                     VelqiDesktopSurfaceView(
                         context = ctx,
@@ -270,9 +279,10 @@ class DesktopActivity : ComponentActivity() {
                         onSendKeyTapWithSticky = { ks -> sendKeyWithStickyModifiers(ks) },
                         onSurfaceReady = { holder, w, h ->
                             displayBridge.setSurface(holder.surface)
-                            handleViewportMeasured(w, h)
+                            scheduleViewport(w, h)
                         },
                         onSurfaceDestroyed = {
+                            resizeTask?.let { window.decorView.removeCallbacks(it) }
                             displayBridge.setSurface(null)
                         }
                     ).also { surfaceView = it }
@@ -304,8 +314,10 @@ class DesktopActivity : ComponentActivity() {
                     onOpenAppSettings = {
                         startActivity(Intent(this@DesktopActivity, AppSettingsActivity::class.java))
                     },
-                    modifier = Modifier.align(Alignment.BottomEnd)
+                    modifier = Modifier.align(Alignment.End)
                 )
+            }
+
             }
 
             // Clear startup / recovery / error overlay — never leave the user with an unexplained black screen
@@ -332,16 +344,16 @@ class DesktopActivity : ComponentActivity() {
                             ) {
                                 Icon(
                                     painter = painterResource(R.drawable.ic_velqi_logo),
-                                    contentDescription = "Velqi Desktop",
+                                    contentDescription = "VelqiOS Desktop",
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(32.dp)
                                 )
                                 Column {
                                     Text(
                                         text = when (sessionState.phase) {
-                                            SessionPhase.ERROR -> "Velqi Desktop could not start"
-                                            SessionPhase.RECOVERING -> "Recovering Velqi Desktop"
-                                            else -> "Starting Velqi Desktop"
+                                            SessionPhase.ERROR -> "VelqiOS Desktop could not start"
+                                            SessionPhase.RECOVERING -> "Recovering VelqiOS Desktop"
+                                            else -> "Starting VelqiOS Desktop"
                                         },
                                         style = MaterialTheme.typography.titleLarge,
                                         color = MaterialTheme.colorScheme.onSurface

@@ -65,7 +65,7 @@ class ProotRunner(
             "VELQI_RUNTIME=standalone-apk",
             "VELQI_HOST_IPC_DIR=/run/velqi/host-ipc",
             "VELQI_GEOMETRY=${width}x${height}",
-            "VELQI_SCALE=${if (snap.autoScale) "1.0" else (snap.manualScalePercent / 100.0)}",
+            "VELQI_SCALE=1.0",
             "VELQI_RENDERER=${snap.renderer.key}",
             "/usr/bin/velqi-apk-session"
         )

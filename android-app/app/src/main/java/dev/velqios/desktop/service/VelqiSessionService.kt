@@ -91,7 +91,7 @@ class VelqiSessionService : Service() {
 
         return NotificationCompat.Builder(this, VelqiApplication.CHANNEL_SESSION)
             .setSmallIcon(R.drawable.ic_velqi_logo)
-            .setContentTitle("Velqi Desktop is running")
+            .setContentTitle("VelqiOS Desktop is running")
             .setContentText("Tap to resume desktop session")
             .setOngoing(true)
             .setSilent(true)

@@ -168,6 +168,13 @@ protected:
     }
 
 private:
+    QBoxLayout *m_top = nullptr, *m_bottom = nullptr;
+    void resizeEvent(QResizeEvent *e) override {
+        Velqi::Window::resizeEvent(e);
+        for (auto *row : {m_top,m_bottom}) if (row)
+            row->setDirection(width()<720 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    }
+
     QWidget *buildResourcesPage() {
         auto *w = new QWidget();
         auto *l = new QVBoxLayout(w);
@@ -176,6 +183,7 @@ private:
 
         auto *top = new QHBoxLayout();
         top->setSpacing(12);
+        m_top = top;
         m_cpuGraph = new TelemetryGraph(QStringLiteral("Processor"), QStringLiteral("cpu"), w);
         m_memGraph = new TelemetryGraph(QStringLiteral("Memory"), QStringLiteral("memory"), w);
         m_memGraph->setAccentRole(true);
@@ -185,6 +193,7 @@ private:
 
         auto *bot = new QHBoxLayout();
         bot->setSpacing(12);
+        m_bottom = bot;
 
         auto *diskCard = new Velqi::Surface(Velqi::Surface::Low, 12, w);
         diskCard->setBordered(true);
@@ -211,6 +220,7 @@ private:
         m_netBig = new QLabel(QStringLiteral("↓ 0.0 KB/s   ↑ 0.0 KB/s"), netCard);
         m_netBig->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::HeadlineLarge));
         m_netSub = new QLabel(QStringLiteral("Active network interface throughput"), netCard);
+        for (auto *label : {m_netBig,m_netSub,m_diskBig,m_diskSub}) label->setWordWrap(true);
         nl->addWidget(nh);
         nl->addWidget(m_netBig);
         nl->addWidget(m_netSub);
