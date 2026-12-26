@@ -432,7 +432,7 @@ QWidget *SettingsWindow::buildAboutPage() {
 
     auto *titleCol = new QVBoxLayout();
     titleCol->setSpacing(2);
-    auto *nameLbl = new QLabel(android ? QStringLiteral("Velqi Desktop 0.2.1") : QStringLiteral("Velqi OS 0.2.1"), hdrCard);
+    auto *nameLbl = new QLabel(android ? QStringLiteral("Velqi Desktop ") + readFirstLine(Velqi::Platform::instance().prefixPath() + QStringLiteral("/share/velqi/version")) : QStringLiteral("Velqi OS 0.2.1"), hdrCard);
     nameLbl->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::HeadlineMedium));
     auto *subLbl = new QLabel(android ? Velqi::Platform::instance().runtimeDisplayName()
                                       : QStringLiteral("Debian Bookworm · Woof-CE"), hdrCard);

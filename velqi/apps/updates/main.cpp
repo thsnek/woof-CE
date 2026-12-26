@@ -88,7 +88,7 @@ public:
         const bool apk = platform.isStandaloneApk();
         if (apk) checkBtn->setText("Open Android updates");
         m_applyBtn->setVisible(!apk);
-        if (!apk) {
+        if (platform.isAndroid() && !apk) {
             auto *channel = new QComboBox(colHost);
             channel->addItems({"stable","beta","development"});
             QDir().mkpath(QDir::homePath()+"/.config/velqi");

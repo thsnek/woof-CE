@@ -130,7 +130,7 @@ class RuntimeInstaller(
 
     /**
      * Full resumable online installation from GitHub Releases.
-     * Resumes partial downloads with HTTP Range and skips already-verified stages on retry.
+     * Resumes partial downloads with HTTP Range and rechecks integrity on every retry.
      */
     suspend fun installFromGitHub(
         onProgress: (InstallProgress) -> Unit
@@ -342,6 +342,7 @@ class RuntimeInstaller(
             if (code !in 200..299 && !resumeAccepted) {
                 error("Server returned HTTP $code for $urlStr")
             }
+            if (resumeAccepted) require(conn.getHeaderField("Content-Range")?.startsWith("bytes $existingBytes-")==true)
             if (!resumeAccepted) {
                 existingBytes = 0L
                 if (dest.exists()) dest.delete()
@@ -442,20 +443,20 @@ class RuntimeInstaller(
                     }
                     entry.isSymbolicLink -> {
                         outFile.parentFile?.mkdirs()
-                        if (outFile.exists()) outFile.delete()
+                        if (outFile.exists()) check(outFile.delete())
                         runCatching { Os.symlink(entry.linkName, outFile.absolutePath) }
                     }
                     entry.isLink -> {
                         outFile.parentFile?.mkdirs()
                         val target = File(staging, entry.linkName.removePrefix("./").removePrefix("/"))
-                        if (outFile.exists()) outFile.delete()
+                        if (outFile.exists()) check(outFile.delete())
                         require(target.canonicalFile.toPath().startsWith(staging.canonicalFile.toPath()))
                         runCatching { Os.link(target.absolutePath, outFile.absolutePath) }
                             .onFailure { runCatching { Os.symlink(target.absolutePath, outFile.absolutePath) } }
                     }
                     entry.isFile -> {
                         outFile.parentFile?.mkdirs()
-                        if (outFile.exists()) outFile.delete()
+                        if (outFile.exists()) check(outFile.delete())
                         FileOutputStream(outFile).use { fos ->
                             while (true) {
                                 val n = tar.read(buf)

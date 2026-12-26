@@ -9,6 +9,7 @@ import org.json.JSONObject
 
 internal fun newerVersion(candidate:String, current:String):Boolean {
     if (current.isBlank()) return true
+    if (!current.matches(Regex("[0-9]{1,8}([.][0-9]{1,8}){2}"))) return false
     val a = candidate.split('.').map { it.toInt() }
     val b = current.split('.').map { it.toInt() }
     return (0..2).firstOrNull { a[it]!=b[it] }?.let { a[it]>b[it] } ?: false

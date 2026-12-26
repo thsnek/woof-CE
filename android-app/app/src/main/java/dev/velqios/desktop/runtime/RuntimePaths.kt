@@ -65,7 +65,7 @@ class RuntimePaths(context: Context) {
         fun directorySize(dir: File): Long {
             if (!dir.exists()) return 0L
             var total = 0L
-            dir.walkTopDown().forEach { f ->
+            dir.walkTopDown().onEnter { !java.nio.file.Files.isSymbolicLink(it.toPath()) }.forEach { f ->
                 if (f.isFile) total += f.length()
             }
             return total

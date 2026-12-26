@@ -65,7 +65,7 @@ object SessionManager {
     private val running = AtomicBoolean(false)
     private val userRequestedStop = AtomicBoolean(false)
     @Volatile private var prootProcess: Process? = null
-    private var supervisorThread: Thread? = null
+    @Volatile private var supervisorThread: Thread? = null
     private var audioBridge: AudioBridge? = null
     private var hostIpc: HostIpcServer? = null
     @Volatile private var displayBridge: DisplayBridge? = null

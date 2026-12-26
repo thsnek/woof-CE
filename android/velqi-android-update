@@ -23,8 +23,7 @@ cmd_status_json() {
     cat <<EOF
 {
   "version": "${CURRENT_VER}",
-  "channel": "android-arm64",
-  "active_slot": "slot_a",
+  "channel": "${ota_channel}",
   "runtime": "${VELQI_RUNTIME:-termux-proot}",
   "snapshots": ${snaps},
   "latest_snapshot": "${last_snap}"
@@ -46,7 +45,7 @@ create_snapshot() {
     ts="$(date -u +%Y%m%d-%H%M%S)"
     snap="${BACKUP_DIR}/velqi-snapshot-${CURRENT_VER}-${ts}.tar.gz"
     echo "[velqi-android-update] Creating pre-update userspace snapshot: $(basename "$snap")..."
-    (cd "$PREFIX_DIR"; tar -czf "$snap.part" bin/velqi-* lib/libvelqi.so* share/velqi share/applications share/themes/Velqi)
+    (cd "$PREFIX_DIR"; shopt -s nullglob; files=(bin/velqi-* lib/libvelqi.so* lib/aarch64-linux-gnu/libvelqi.so* share/velqi share/applications/velqi*.desktop); if [ -d share/themes/Velqi ]; then files+=(share/themes/Velqi); fi; tar -czf "$snap.part" "${files[@]}")
     mv "$snap.part" "$snap"
     # Keep last 3 snapshots to conserve Android storage
     ls -1t "${BACKUP_DIR}"/velqi-snapshot-*.tar.gz 2>/dev/null | tail -n +4 | xargs -r rm -f
@@ -89,7 +88,7 @@ cmd_repair() {
     echo "[velqi-android-update] Verifying Velqi Desktop installation..."
     if [ -f "${STATE_DIR}/update.state" ]; then
         echo "[velqi-android-update] Detected interrupted update — attempting automatic snapshot recovery..."
-        cmd_rollback || rm -f "${STATE_DIR}/update.state"
+        cmd_rollback || return 1
     fi
     mkdir -p "$CONF_DIR" "${HOME}/Documents" "${HOME}/Downloads" "${HOME}/Pictures" "${HOME}/Notes"
     local missing=0
