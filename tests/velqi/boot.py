@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import shutil
 import subprocess
 import tempfile
 import time
@@ -77,8 +78,12 @@ class Monitor:
             self.image.save(path.with_suffix(".png"))
             self.words = ocr(self.image)
             text = " ".join(w["text"] for w in self.words).lower()
-            print(stage, text[:450], flush=True)
-            if phrase in text:
+            print(stage, self.image.size, self.image.getextrema(), text[:450], flush=True)
+            if phrase == "first-time setup":
+                if ("setup" in text and "step 1 of 9" in text and
+                        "temporary session" not in text):
+                    return
+            elif phrase in text:
                 return
         raise TimeoutError(f"{stage} did not show {phrase!r}")
 
@@ -108,7 +113,10 @@ def boot(disk, dest, iso=None, firmware=None):
         if iso:
             args.extend(["-cdrom",str(iso),"-boot","d"])
         if firmware:
-            args.extend(["-drive",f"if=pflash,format=raw,readonly=on,file={firmware}","-snapshot"])
+            variables = Path(temp)/"vars.fd"
+            shutil.copyfile(firmware.replace("_CODE_", "_VARS_"), variables)
+            args.extend(["-drive",f"if=pflash,unit=0,format=raw,readonly=on,file={firmware}",
+                         "-drive",f"if=pflash,unit=1,format=raw,file={variables}", "-snapshot"])
         print("Starting", args, flush=True)
         with subprocess.Popen(args) as proc, socket.socket(socket.AF_UNIX) as sock:
             try:
@@ -167,9 +175,12 @@ def main():
             vm.wait("installed","installed successfully",360)
         subprocess.run(["qemu-img","check",disk],check=True)
         with boot(disk,dest) as vm:
-            vm.wait("disk-only","get started")
-    with boot(opts.qcow2,dest,firmware="/usr/share/OVMF/OVMF_CODE_4M.fd") as vm:
-        vm.wait("uefi","get started")
+            vm.wait("disk-only","first-time setup")
+    try:
+        with boot(opts.qcow2,dest,firmware="/usr/share/OVMF/OVMF_CODE_4M.fd") as vm:
+            vm.wait("uefi","first-time setup",90)
+    finally:
+        print("Firmware serial tail:", (dest/(opts.qcow2.stem+"-disk.log")).read_bytes()[-1200:])
 
 
 if __name__ == "__main__":
