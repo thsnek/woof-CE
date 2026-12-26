@@ -39,12 +39,16 @@ cmd_check() {
         *) echo "No compatible release is available for this installation." >&2; return 1 ;;
     esac
     # Check the installed executable, also when the host reports a different ABI.
-    if [ -f "$PREFIX_DIR/bin/velqi-shell" ]; then
-        local machine
-        machine=$(od -An -tu2 -j18 -N2 "$PREFIX_DIR/bin/velqi-shell" | tr -d ' ')
-        [ "$machine" = 183 ] || { echo "Incompatible desktop architecture." >&2; return 1; }
-    else
-        [ "$(uname -m)" = aarch64 ] || return 1
+    local machine bin
+    # A missing or truncated shell must not prevent repair. Check an independent executable.
+    for bin in velqi-shell velqi-settings velqi-files; do
+        [ -f "$PREFIX_DIR/bin/$bin" ] || continue
+        machine=$(od -An -tu2 -j18 -N2 "$PREFIX_DIR/bin/$bin" 2>/dev/null | tr -d ' ') || continue
+        [ "$machine" = 183 ] && break
+    done
+    if [ "${machine:-}" != 183 ] && [ "$(uname -m)" != aarch64 ]; then
+        echo "Cannot confirm ARM64 compatibility." >&2
+        return 1
     fi
     echo "Installed desktop $CURRENT_VER"
     ota_fetch "$target" "$STATE_DIR/channel.json"
