@@ -1,3 +1,4 @@
+#include <QComboBox>
 #include "VelqiIcon.h"
 #include "VelqiIpc.h"
 #include "VelqiPlatform.h"
@@ -92,11 +93,11 @@ public:
         auto *root = new QVBoxLayout(contentWidget());
         auto *actions = headerExtraLayout();
         if (Velqi::Platform::instance().isAndroid()) {
-            actions = new QHBoxLayout;
+            // Shared Android command strip wraps whole actions.
             m_search->setMinimumWidth(0);
             m_search->setMaximumWidth(QWIDGETSIZE_MAX);
             root->addWidget(m_search);
-            root->addLayout(actions);
+
         } else actions->addWidget(m_search);
         actions->addStretch();
         actions->addWidget(m_updateAllBtn);
@@ -114,6 +115,9 @@ public:
         hTitle->setFont(Velqi::Theme::instance().font(Velqi::TypeRole::HeadlineLarge));
         auto *hSub = new QLabel(android ? QStringLiteral("ARM64 Android runtime catalog · Select an application for details")
                                         : QStringLiteral("Available for this system · Select an application for details"), contentWidget());
+        hTitle->setWordWrap(true);
+        hSub->setWordWrap(true);
+        hSub->setVisible(!android);
         hSub->setObjectName(QStringLiteral("storeMuted"));
         hdrCol->addWidget(hTitle);
         hdrCol->addWidget(hSub);
@@ -133,6 +137,7 @@ public:
         pl->setContentsMargins(14, 10, 14, 10);
         pl->setSpacing(6);
         m_progLbl = new QLabel(QStringLiteral("Working..."), m_progWrap);
+        m_progLbl->setWordWrap(true);
         m_progBar = new QProgressBar(m_progWrap);
         m_progBar->setRange(0, 100);
         m_progBar->setFixedHeight(6);
@@ -151,28 +156,40 @@ public:
             QStringLiteral("Games")
         };
         if (!android) cats.insert(6, QStringLiteral("Drivers"));
-        for (const QString &c : cats) {
-            auto *ch = new Velqi::Chip(c, true, contentWidget());
-            ch->setChecked(c == QStringLiteral("All"));
-            connect(ch, &QAbstractButton::clicked, this, [this, c]() {
-                m_category = c;
-                for (auto *o : m_catChips) o->setChecked(o->text() == c);
+        if (android) {
+            delete catRow;
+            auto *category=new QComboBox(contentWidget());
+            category->addItems(cats);
+            category->setAccessibleName("Category");
+            connect(category,&QComboBox::currentTextChanged,this,[this](const QString &value) {
+                m_category=value;
                 renderCatalog();
             });
-            m_catChips.append(ch);
-            catRow->addWidget(ch);
-        }
-        catRow->addStretch(1);
-        auto *strip = new QScrollArea(contentWidget());
-        auto *filters = new QWidget;
-        filters->setLayout(catRow);
-        strip->setWidget(filters);
-        strip->setWidgetResizable(true);
-        strip->setFixedHeight(filters->sizeHint().height()+16);
-        strip->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        Velqi::Platform::installTouchScroll(strip);
-        root->addWidget(strip);
+            root->addWidget(category);
+        } else {
+            for (const QString &c : cats) {
+                auto *ch = new Velqi::Chip(c, true, contentWidget());
+                ch->setChecked(c == QStringLiteral("All"));
+                connect(ch, &QAbstractButton::clicked, this, [this, c]() {
+                    m_category = c;
+                    for (auto *o : m_catChips) o->setChecked(o->text() == c);
+                    renderCatalog();
+                });
+                m_catChips.append(ch);
+                catRow->addWidget(ch);
+            }
+            catRow->addStretch(1);
+            auto *strip = new QScrollArea(contentWidget());
+            auto *filters = new QWidget;
+            filters->setLayout(catRow);
+            strip->setWidget(filters);
+            strip->setWidgetResizable(true);
+            strip->setFixedHeight(filters->sizeHint().height()+16);
+            strip->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+            Velqi::Platform::installTouchScroll(strip);
+            root->addWidget(strip);
 
+        }
         auto *scroll = new QScrollArea(contentWidget());
         scroll->setWidgetResizable(true);
         scroll->viewport()->setStyleSheet(QStringLiteral("background: transparent;"));
@@ -465,6 +482,7 @@ private:
             auto *archBadge = new Velqi::StatusBadge(
                 pkg.archCompatible ? pkg.arch : QStringLiteral("Unsupported (%1)").arg(pkg.arch),
                 pkg.archCompatible ? Velqi::StatusBadge::Neutral : Velqi::StatusBadge::Warning, card);
+            nm->setWordWrap(true);
             nmRow->addWidget(nm);
             nmRow->addStretch(1);
             nmRow->addWidget(archBadge);
@@ -473,6 +491,7 @@ private:
             QString metaTxt = QStringLiteral("v%1  ·  %2").arg(pkg.version, pkg.category);
             if (!szStr.isEmpty()) metaTxt += QStringLiteral("  ·  ") + szStr;
             auto *meta = new QLabel(metaTxt, card);
+            meta->setWordWrap(true);
             meta->setStyleSheet(QStringLiteral("color: %1; font-size: 11px; background: transparent;").arg(p.onSurfaceVariant.name()));
             auto *desc = new QLabel(pkg.description, card);
             desc->setWordWrap(true);
@@ -501,6 +520,7 @@ private:
 
         if (shown == 0) {
             auto *empty = new QLabel(QStringLiteral("No matching packages found. Click Refresh to fetch the latest catalog."), gridHost);
+            empty->setWordWrap(true);
             empty->setAlignment(Qt::AlignCenter);
             empty->setStyleSheet(QStringLiteral("color: %1; padding: 36px; background: transparent;").arg(p.onSurfaceVariant.name()));
             grid->addWidget(empty, 0, 0, 1, 2);

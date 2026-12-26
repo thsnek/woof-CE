@@ -1,3 +1,4 @@
+#include <QGridLayout>
 #include "VelqiPlatform.h"
 #include "VelqiTheme.h"
 #include "VelqiWidgets.h"
@@ -206,7 +207,7 @@ public:
     explicit TerminalWindow(const QString &workDir)
         : Velqi::Window(QStringLiteral("Terminal"), QStringLiteral("terminal"), QSize(820, 520)),
           m_workDir(workDir) {
-        setHeaderVisibleTitle(false);
+        setHeaderVisibleTitle(Velqi::Platform::instance().isAndroid());
 
         m_tabsLay = new QHBoxLayout();
         m_tabsLay->setContentsMargins(0, 0, 0, 0);
@@ -241,7 +242,7 @@ public:
 
         // Touch-mode extra key bar (Esc, Tab, Ctrl+C, Ctrl+D, Arrows) for Android/touchscreen use
         m_touchBar = new Velqi::Surface(Velqi::Surface::Low, 0, contentWidget());
-        auto *tbl = new QHBoxLayout(m_touchBar);
+        auto *tbl = new QGridLayout(m_touchBar);
         tbl->setContentsMargins(8, 4, 8, 4);
         tbl->setSpacing(6);
         const QList<QPair<QString, QByteArray>> keys = {
@@ -257,12 +258,13 @@ public:
             connect(kb, &QAbstractButton::clicked, this, [this, seq]() {
                 if (auto *p = currentPane()) { p->writeBytes(seq); p->setFocus(); }
             });
-            tbl->addWidget(kb);
+            const int i=tbl->count();
+            tbl->addWidget(kb,i/4,i%4);
         }
-        tbl->addStretch(1);
-        m_touchBar->setVisible(Velqi::Platform::instance().isTouchMode());
+
+        m_touchBar->setVisible(!Velqi::Platform::instance().isStandaloneApk() && Velqi::Platform::instance().isTouchMode());
         connect(&Velqi::Platform::instance(), &Velqi::Platform::inputModeChanged, this, [this](Velqi::InputMode m) {
-            m_touchBar->setVisible(m == Velqi::InputMode::Touch);
+            m_touchBar->setVisible(!Velqi::Platform::instance().isStandaloneApk() && m == Velqi::InputMode::Touch);
         });
         lay->addWidget(m_touchBar);
 
