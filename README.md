@@ -17,6 +17,9 @@
   <a href="https://discord.gg/msG5EsXRFa">Discord</a>
 </p>
 
+> [!WARNING]
+> **Velqi OS is fully vibecoded.** This pre-alpha may contain bugs or security issues. Test it in a virtual machine and keep important data backed up.
+
 [![Velqi OS in dark mode with the application launcher open above the shelf](.github/readme/launcher.webp)](.github/readme/launcher.webp)
 
 Velqi OS is a bootable fork of Puppy Linux for PCs and virtual machines. The desktop, shelf, launcher and Quick Settings share a single process. Open Files, take notes or use the terminal, then switch themes and match the desktop colors to your wallpaper.
