@@ -206,6 +206,15 @@ def main():
         disk = Path(temp)/"blank.qcow2"
         subprocess.run(["qemu-img","create","-f","qcow2",disk,"8G"],check=True)
         with boot(disk,dest,iso=opts.iso) as vm:
+            vm.wait("welcome-try","temporary session")
+            time.sleep(2)
+            vm.key("spc")
+            vm.wait("try-desktop","")
+            if any("temporary" in w["text"].lower() for w in vm.words):
+                raise RuntimeError("Try did not dismiss welcome")
+            vm.click(80, 90)
+            vm.wait("shortcut-installer","system memory",30)
+        with boot(disk,dest,iso=opts.iso) as vm:
             vm.wait("live","temporary session")
             # Avoid sending Tab while Openbox is still transferring focus.
             # Selecting Try here would dismiss the window and skip installation.
